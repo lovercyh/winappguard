@@ -13,25 +13,13 @@ WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a p
 
 > **Current release: 6.1.0**
 >
-> - **Trusted LAN device list**: the LAN devices page lists trusted devices and allows untrusting them; trusted devices no longer appear in Anti-network attack or IDS alerts.
->
-> - **Manual IDS blocking**: block the remote endpoint (IP:port, or a domain resolved to IPs) or block the program; program blocks appear on the blocklist page.
-> - **Blocklist durations**: adding a program now offers permanent / 30 minutes / 2 hours / until next boot, default permanent.
-> - **LAN device scan**: ARP plus NetBIOS / mDNS / SSDP name resolution and an offline OUI vendor database, showing device name, vendor, IP and MAC.
-> - **Full ET Open replacement**: the rule folder is replaced wholesale; the UI no longer shows a rule version or snapshot date.
-> - **Process context**: Kernel-Process ETW is on by default, attributing events by PID + process start time so PID reuse cannot mix up programs; if ETW fails it falls back to polling and retries the session every 10 seconds.
-> - **Program profiles**: per-program alert count, alerts/hour (EWMA), cold-start flag, service instance and LOLBin rule; metadata only, never command lines.
-> - **ThreatFox intel**: a bundled ThreatFox snapshot matched against IPs, domains and file hashes, alert-only. All three Suricata profiles append ThreatFox rules at their own confidence threshold.
-> - **Confidence score**: every Anti-network attack alert shows 0–100 confidence and can be filtered at ≥60 / ≥80.
-> - **LAN devices**: ARP/DHCP events grouped by MAC, with one-click device trust that silences its alerts.
-> - **DNS bypass detection**: counts outbound port 53 to non-system DNS servers and TCP 853, shown on the Detection Health page.
-> - **Delete a whole rule group**: pick a group in the blocklist or whitelist and remove all of its rules at once.
-> - **Installer**: the UI starts automatically after an install or upgrade; rule assembly and Suricata validation run in the background so switching to the Full profile no longer blocks saving; auto adapter selection prefers physical Ethernet / Wi-Fi.
-> - Anti-network attack: Suricata 8.0.7 + ET Open + ThreatFox, alerts only; you choose whether to apply a temporary WFP block.
-> - Remote-IP tooltips on Connections / Anti-network attack / Records; five list pages export the current view (CSV by default).
-> - New-program alerts (off by default), “Mark all as read”, diagnostic bundle and CLI are unchanged.
-> - Install/repair adds the install folder to the system PATH, so a new terminal can run `WinAppGuard` directly.
-> - **No automatic blocking by default, no new kernel driver, no automatic rule updates, no telemetry**; HTTPS payload is not visible. Npcap 1.80+ is required.
+> - **Process context & profiles**: Kernel-Process ETW on by default, PID + start-time attribution with PID reuse; per-program alert count, EWMA, cold start, service instance and LOLBin, metadata only.
+> - **ThreatFox & confidence**: bundled ThreatFox snapshot matched on IPs, domains and hashes; all three Suricata profiles append rules at the matching confidence; alerts show 0–100 confidence and can be filtered.
+> - **Manual IDS blocking**: block the remote endpoint (IP:port / domain resolved to IPs) or the program; program blocks appear on the blocklist with permanent / 30 min / 2 h / next boot.
+> - **LAN devices**: ARP scan + NetBIOS / mDNS / SSDP name resolution + offline OUI vendor database; trusted-device list with untrust, and trusted devices are excluded from Anti-network attack / IDS.
+> - **Anti-network attack**: Suricata 8.0.7 + ET Open + ThreatFox, alert-only, manual temporary WFP blocks; rule categories, capture adapter, read/unread.
+> - **Also**: DNS bypass counters, whole-group rule deletion, IP ownership tooltips, view export, new-program alerts, mark-all-read, diagnostic bundle, CLI; install/repair starts the UI and adds the install folder to PATH.
+> - **Boundaries**: no automatic blocking, no new kernel driver, no automatic rule updates, no telemetry; HTTPS payload is not visible; Npcap 1.80+ required.
 >
 > Full history and boundaries: [CHANGELOG](CHANGELOG.md), [`docs/安全说明.md`](docs/安全说明.md).
 

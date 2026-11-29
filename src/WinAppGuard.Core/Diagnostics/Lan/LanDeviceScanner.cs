@@ -84,6 +84,7 @@ public static class LanDeviceScanner
         }
 
         var ssdp = await DiscoverSsdpAsync(timeout, cancellationToken);
+        var mdns = await DiscoverMdnsNamesAsync(hosts.Select(host => host.Ip), timeout, cancellationToken);
 
         var results = new System.Collections.Concurrent.ConcurrentBag<LanScanDevice>();
 
@@ -96,7 +97,7 @@ public static class LanDeviceScanner
             },
             async (host, _) =>
             {
-                var name = await ResolveNameAsync(host.Ip, ssdp, timeout, cancellationToken);
+                var name = await ResolveNameAsync(host.Ip, ssdp, mdns, timeout, cancellationToken);
                 var vendor = OuiDatabase.Lookup(host.Mac);
 
                 results.Add(new LanScanDevice(
@@ -112,8 +113,11 @@ public static class LanDeviceScanner
             .ToList();
     }
 
-    private static IPAddress ParseIp(string value)
-        => IPAddress.TryParse(value, out var address) ? address : IPAddress.None;
+    private static uint ParseIp(string value)
+        => IPAddress.TryParse(value, out var address)
+           && address.AddressFamily == AddressFamily.InterNetwork
+            ? ToUInt(address)
+            : uint.MaxValue;
 
     private static IEnumerable<IPAddress> EnumerateHosts(IPAddress address, IPAddress mask)
     {
@@ -232,6 +236,7 @@ public static class LanDeviceScanner
     private static async Task<string> ResolveNameAsync(
         string ip,
         IReadOnlyDictionary<string, string> ssdp,
+        IReadOnlyDictionary<string, string> mdns,
         TimeSpan timeout,
         CancellationToken token)
     {
@@ -240,18 +245,16 @@ public static class LanDeviceScanner
             return ssdpName.Trim();
         }
 
+        if (mdns.TryGetValue(ip, out var mdnsName) && !string.IsNullOrWhiteSpace(mdnsName))
+        {
+            return mdnsName.Trim();
+        }
+
         var netbios = await TryNetbiosAsync(ip, timeout, token);
 
         if (!string.IsNullOrWhiteSpace(netbios))
         {
             return netbios.Trim();
-        }
-
-        var mdns = await TryMdnsAsync(ip, timeout, token);
-
-        if (!string.IsNullOrWhiteSpace(mdns))
-        {
-            return mdns.Trim();
         }
 
         try
@@ -355,46 +358,19 @@ public static class LanDeviceScanner
         return null;
     }
 
-    private static async Task<string?> TryMdnsAsync(
-        string ip,
-        TimeSpan timeout,
-        CancellationToken token)
-    {
-        try
-        {
-            if (!IPAddress.TryParse(ip, out var address))
-            {
-                return null;
-            }
-
-            using var client = new UdpClient(AddressFamily.InterNetwork);
-            client.Client.ReceiveTimeout = (int)timeout.TotalMilliseconds;
-
-            var query = BuildPtrQuery(address);
-            await client.SendAsync(query, query.Length, ip, 5353)
-                .WaitAsync(timeout, token);
-
-            var result = await client.ReceiveAsync().WaitAsync(timeout, token);
-            return ParsePtr(result.Buffer);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
     private static byte[] BuildPtrQuery(IPAddress address)
     {
         var bytes = address.GetAddressBytes();
-        var labels = new List<string>();
-        labels.Add("in-addr.arpa");
-
         var name = string.Join(
             ".",
             bytes[3], bytes[2], bytes[1], bytes[0],
             "in-addr.arpa");
 
-        var packet = new List<byte> { 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        var packet = new List<byte>
+        {
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        };
 
         foreach (var label in name.Split('.'))
         {
@@ -403,84 +379,321 @@ public static class LanDeviceScanner
         }
 
         packet.Add(0x00);
-        packet.AddRange(new byte[] { 0x00, 0x0c, 0x80, 0x01 });
+        packet.AddRange(new byte[] { 0x00, 0x0c, 0x00, 0x01 });
 
         return packet.ToArray();
     }
 
-    private static string? ParsePtr(byte[] data)
+    private static async Task<Dictionary<string, string>> DiscoverMdnsNamesAsync(
+        IEnumerable<string> ips,
+        TimeSpan timeout,
+        CancellationToken token)
     {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hostToIp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var instanceToTarget = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var reverse = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
-            // 跳过 12 字节头，按标签读到 0，再跳过 type/class/ttl/len。
-            var index = 12;
+            using var client = new UdpClient(AddressFamily.InterNetwork);
+            client.Client.SetSocketOption(
+                SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            client.Client.Bind(new IPEndPoint(IPAddress.Any, 5353));
+            client.JoinMulticastGroup(IPAddress.Parse("224.0.0.251"));
 
-            while (index < data.Length)
+            var group = new IPEndPoint(IPAddress.Parse("224.0.0.251"), 5353);
+
+            foreach (var ip in ips.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if ((data[index] & 0xC0) == 0xC0)
+                if (!IPAddress.TryParse(ip, out var address))
                 {
-                    index += 2;
+                    continue;
+                }
+
+                var bytes = address.GetAddressBytes();
+                var reverseName = string.Join(
+                    ".",
+                    bytes[3], bytes[2], bytes[1], bytes[0],
+                    "in-addr.arpa");
+
+                var query = BuildDnsQuery(reverseName, 12);
+                await client.SendAsync(query, query.Length, group)
+                    .WaitAsync(timeout, token);
+            }
+
+            foreach (var service in new[]
+                     {
+                         "_services._dns-sd._udp.local",
+                         "_http._tcp.local",
+                         "_https._tcp.local",
+                         "_workstation._tcp.local",
+                         "_smb._tcp.local",
+                         "_airplay._tcp.local",
+                         "_googlecast._tcp.local",
+                         "_ipp._tcp.local",
+                         "_device-info._tcp.local",
+                         "_miio._udp.local",
+                     })
+            {
+                var query = BuildDnsQuery(service, 12);
+                await client.SendAsync(query, query.Length, group)
+                    .WaitAsync(timeout, token);
+            }
+
+            var deadline = DateTime.UtcNow + timeout;
+
+            while (DateTime.UtcNow < deadline)
+            {
+                UdpReceiveResult result;
+
+                try
+                {
+                    result = await client.ReceiveAsync()
+                        .WaitAsync(deadline - DateTime.UtcNow, token);
+                }
+                catch (Exception)
+                {
                     break;
                 }
 
-                if (data[index] == 0)
-                {
-                    index++;
-                    break;
-                }
-
-                index += data[index] + 1;
+                ParseMdnsResponse(result.Buffer, hostToIp, instanceToTarget, reverse);
             }
-
-            index += 8;
-
-            if (index >= data.Length)
-            {
-                return null;
-            }
-
-            var length = (data[index] << 8) | data[index + 1];
-            index += 2;
-
-            if (length == 0 || index + length > data.Length)
-            {
-                return null;
-            }
-
-            // PTR 目标通常是压缩指针（0xC0），这里只处理未压缩的名字。
-            if (data[index] == 0xC0)
-            {
-                return null;
-            }
-
-            var builder = new StringBuilder();
-            var cursor = index;
-
-            while (cursor < data.Length && data[cursor] != 0)
-            {
-                var labelLength = data[cursor];
-                cursor++;
-
-                if (labelLength == 0 || cursor + labelLength > data.Length)
-                {
-                    break;
-                }
-
-                if (builder.Length > 0)
-                {
-                    builder.Append('.');
-                }
-
-                builder.Append(Encoding.ASCII.GetString(data, cursor, labelLength));
-                cursor += labelLength;
-            }
-
-            return builder.ToString();
         }
         catch (Exception)
         {
+            // mDNS 不可用时静默降级。
+        }
+
+        foreach (var pair in instanceToTarget)
+        {
+            if (!hostToIp.TryGetValue(pair.Value, out var ip))
+            {
+                continue;
+            }
+
+            var name = pair.Key.Split("._")[0];
+
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                names[ip] = name.Trim();
+            }
+        }
+
+        foreach (var pair in hostToIp)
+        {
+            var name = pair.Key.Split('.')[0];
+
+            if (!names.ContainsKey(pair.Value) && !string.IsNullOrWhiteSpace(name))
+            {
+                names[pair.Value] = name.Trim();
+            }
+        }
+
+        foreach (var pair in reverse)
+        {
+            if (!names.ContainsKey(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
+            {
+                names[pair.Key] = pair.Value.Trim();
+            }
+        }
+
+        return names;
+    }
+
+    private static void ParseMdnsResponse(
+        byte[] data,
+        Dictionary<string, string> hostToIp,
+        Dictionary<string, string> instanceToTarget,
+        Dictionary<string, string> reverse)
+    {
+        try
+        {
+            if (data.Length < 12)
+            {
+                return;
+            }
+
+            var offset = 12;
+            var questions = (data[4] << 8) | data[5];
+            var answers = (data[6] << 8) | data[7];
+            var authority = (data[8] << 8) | data[9];
+            var additional = (data[10] << 8) | data[11];
+
+            for (var i = 0; i < questions; i++)
+            {
+                ReadDnsName(data, ref offset);
+                offset += 4;
+            }
+
+            var records = answers + authority + additional;
+
+            for (var i = 0; i < records && offset + 10 <= data.Length; i++)
+            {
+                var owner = ReadDnsName(data, ref offset);
+
+                if (offset + 10 > data.Length)
+                {
+                    break;
+                }
+
+                var type = (data[offset] << 8) | data[offset + 1];
+                var length = (data[offset + 8] << 8) | data[offset + 9];
+                var rdata = offset + 10;
+
+                if (rdata + length > data.Length)
+                {
+                    break;
+                }
+
+                if (type == 1 && length == 4)
+                {
+                    var ip = new IPAddress(new[]
+                    {
+                        data[rdata], data[rdata + 1], data[rdata + 2], data[rdata + 3],
+                    });
+
+                    hostToIp[owner.TrimEnd('.')] = ip.ToString();
+                }
+                else if (type == 33 && length > 6)
+                {
+                    var targetOffset = rdata + 6;
+                    var target = ReadDnsName(data, ref targetOffset);
+
+                    if (!string.IsNullOrWhiteSpace(target))
+                    {
+                        instanceToTarget[owner.TrimEnd('.')] = target.TrimEnd('.');
+                    }
+                }
+                else if (type == 12)
+                {
+                    var targetOffset = rdata;
+                    var target = ReadDnsName(data, ref targetOffset);
+
+                    if (owner.EndsWith(".in-addr.arpa", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var ip = TryParseReverseName(owner);
+
+                        if (ip is not null && !string.IsNullOrWhiteSpace(target))
+                        {
+                            reverse[ip] = target.TrimEnd('.');
+                        }
+                    }
+                }
+
+                offset = rdata + length;
+            }
+        }
+        catch (Exception)
+        {
+            // 单条报文解析失败不影响其它设备。
+        }
+    }
+
+    private static byte[] BuildDnsQuery(string name, ushort queryType)
+    {
+        var packet = new List<byte>
+        {
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        };
+
+        foreach (var label in name.TrimEnd('.').Split('.'))
+        {
+            packet.Add((byte)label.Length);
+            packet.AddRange(Encoding.ASCII.GetBytes(label));
+        }
+
+        packet.Add(0x00);
+        packet.Add((byte)(queryType >> 8));
+        packet.Add((byte)queryType);
+        packet.AddRange(new byte[] { 0x00, 0x01 });
+
+        return packet.ToArray();
+    }
+
+    private static string? TryParseReverseName(string name)
+    {
+        const string suffix = ".in-addr.arpa";
+
+        if (!name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
             return null;
         }
+
+        var parts = name[..^suffix.Length].Split('.');
+
+        if (parts.Length != 4)
+        {
+            return null;
+        }
+
+        Array.Reverse(parts);
+        var ip = string.Join(".", parts);
+
+        return IPAddress.TryParse(ip, out _) ? ip : null;
+    }
+
+    private static string ReadDnsName(byte[] data, ref int offset)
+    {
+        var labels = new List<string>();
+        var position = offset;
+        var jumped = false;
+        var jumps = 0;
+
+        while (position < data.Length)
+        {
+            var length = data[position];
+
+            if (length == 0)
+            {
+                position++;
+
+                if (!jumped)
+                {
+                    offset = position;
+                }
+
+                break;
+            }
+
+            if ((length & 0xC0) == 0xC0)
+            {
+                if (position + 1 >= data.Length)
+                {
+                    break;
+                }
+
+                var pointer = ((length & 0x3F) << 8) | data[position + 1];
+
+                if (!jumped)
+                {
+                    offset = position + 2;
+                }
+
+                position = pointer;
+                jumped = true;
+
+                if (++jumps > 8)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            position++;
+
+            if (position + length > data.Length)
+            {
+                break;
+            }
+
+            labels.Add(Encoding.ASCII.GetString(data, position, length));
+            position += length;
+        }
+
+        return string.Join(".", labels);
     }
 
     private static async Task<Dictionary<string, string>> DiscoverSsdpAsync(

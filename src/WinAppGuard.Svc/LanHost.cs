@@ -616,7 +616,7 @@ internal static class LanHost
             LanGateways = snapshot.Gateways.Select(ToDto).ToList(),
             LanDhcpServers = snapshot.DhcpServers.Select(ToDto).ToList(),
             LanBlocks = snapshot.Blocks.Select(ToDto).ToList(),
-            LanDevices = BuildDeviceDtos(analyzer),
+            LanDevices = BuildDeviceDtos(analyzer, nameSources),
             LanSettings = ToDto(analyzer.Settings),
             NameResolutionStatus = new NameResolutionStatusDto
             {
@@ -1920,16 +1920,31 @@ internal static class LanHost
         Trusted = item.Trusted,
     };
 
-    private static List<LanDeviceDto> BuildDeviceDtos(LanAnalyzer analyzer)
+    private static List<LanDeviceDto> BuildDeviceDtos(
+        LanAnalyzer analyzer,
+        IReadOnlyList<NameSource> nameSources)
     {
         var trusted = analyzer.TrustedDevices.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var namesByAddress = nameSources
+            .Where(source => !string.IsNullOrWhiteSpace(source.Address)
+                             && !string.IsNullOrWhiteSpace(source.AnswerSummary))
+            .GroupBy(source => source.Address, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => FirstAnswerName(group.First().AnswerSummary),
+                StringComparer.OrdinalIgnoreCase);
 
         return analyzer.Devices
             .Select(device => new LanDeviceDto
             {
                 Mac = device.Mac,
                 Ip = device.Ip,
-                Name = device.Name,
+                Name = !string.IsNullOrWhiteSpace(device.Name)
+                    ? device.Name
+                    : namesByAddress.TryGetValue(device.Ip, out var learned)
+                        ? learned
+                        : string.Empty,
                 Vendor = device.Vendor,
                 Source = device.Source,
                 Adapter = device.Adapter,
@@ -1938,6 +1953,26 @@ internal static class LanHost
                 Trusted = trusted.Contains(device.Mac),
             })
             .ToList();
+    }
+
+    private static string FirstAnswerName(string summary)
+    {
+        foreach (var item in summary.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var name = item.Trim().TrimEnd('.');
+
+            if (name.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+            {
+                name = name[..^6];
+            }
+
+            if (name.Length > 0)
+            {
+                return name;
+            }
+        }
+
+        return string.Empty;
     }
 
     private static LanBlockDto ToDto(LanBlock item) => new()

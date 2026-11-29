@@ -13,21 +13,19 @@ WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a p
 
 > **Current release: 6.0.3**
 >
+> - **Process context**: Kernel-Process ETW is on by default, attributing events by PID + process start time so PID reuse cannot mix up programs; if ETW fails it falls back to polling and retries the session every 10 seconds.
+> - **Program profiles**: per-program alert count, alerts/hour (EWMA), cold-start flag, service instance and LOLBin rule; metadata only, never command lines.
+> - **ThreatFox intel**: a bundled ThreatFox snapshot matched against IPs, domains and file hashes, alert-only. All three Suricata profiles append ThreatFox rules at their own confidence threshold.
+> - **Confidence score**: every Anti-network attack alert shows 0–100 confidence and can be filtered at ≥60 / ≥80.
+> - **LAN devices**: ARP/DHCP events grouped by MAC, with one-click device trust that silences its alerts.
+> - **DNS bypass detection**: counts outbound port 53 to non-system DNS servers and TCP 853, shown on the Detection Health page.
+> - **Delete a whole rule group**: pick a group in the blocklist or whitelist and remove all of its rules at once.
+> - **Installer**: the UI starts automatically after an install or upgrade; rule assembly and Suricata validation run in the background so switching to the Full profile no longer blocks saving; auto adapter selection prefers physical Ethernet / Wi-Fi.
+> - Anti-network attack: Suricata 8.0.7 + ET Open + ThreatFox, alerts only; you choose whether to apply a temporary WFP block.
+> - Remote-IP tooltips on Connections / Anti-network attack / Records; five list pages export the current view (CSV by default).
+> - New-program alerts (off by default), “Mark all as read”, diagnostic bundle and CLI are unchanged.
 > - Install/repair adds the install folder to the system PATH, so a new terminal can run `WinAppGuard` directly.
-> - Anti-network attack: Suricata 8.0.7 + ET Open, alerts only; you choose whether to apply a temporary WFP block.
->   Supports rule categories, one capture adapter and read/unread state.
-> - Remote-IP ownership tooltips are available on the Connections, Anti-network attack and Records pages.
-> - Auto-refresh can be switched off on the Connections, Records, DNS and Anti-network attack pages; the tables then
->   stop rebuilding on a timer and no longer jump back to the top.
-> - The Connections page can group connections by program; all five list pages can export the current view (CSV by default).
-> - New “New program alerts” page (off by default): records first/last network times, paths and process names, with block
->   and strict-mode whitelist actions; optional “Block new programs automatically after they go online” (off by default).
-> - The IDS and Anti-network attack pages support “Mark all as read”.
-> - Settings can create a diagnostic bundle containing connections, DNS, rules, audit records, detection events and logs.
-> - Flow IDS and protection: port scans, LAN ARP/DHCP, DNS security, IPv6 neighbour security, config integrity.
-> - CLI: read-only queries, JSON, rule operations, network detection and diagnostics. See [`docs/5.3-CLI.md`](docs/5.3-CLI.md).
-> - **No automatic blocking by default, no new kernel driver, no automatic rule updates, no telemetry**; HTTPS payload is not visible.
->   Npcap 1.80+ is required. “Block new programs automatically after they go online” is an explicit, off-by-default temporary-block option.
+> - **No automatic blocking by default, no new kernel driver, no automatic rule updates, no telemetry**; HTTPS payload is not visible. Npcap 1.80+ is required.
 >
 > Full history and boundaries: [CHANGELOG](CHANGELOG.md), [`docs/安全说明.md`](docs/安全说明.md).
 
@@ -50,6 +48,13 @@ WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a p
   prompt asking whether to allow the program.
 - **IP ownership tooltip**: hover a remote IP on the Connections, Anti-network attack or Records page to see country/region,
   AS and prefix; can be disabled in Settings.
+- **Process attribution & profiles**: Kernel-Process ETW tracks process lifetimes so PID reuse cannot mix up programs;
+  per-program alert count, EWMA, cold start and LOLBin rule.
+- **ThreatFox intel & confidence**: bundled ThreatFox snapshot matched against IPs, domains and file hashes; alerts carry
+  a 0–100 confidence score and can be filtered by threshold.
+- **LAN devices**: ARP/DHCP events grouped by MAC, with one-click device trust that silences its alerts.
+- **Delete a whole rule group**: remove every rule in a selected blocklist or whitelist group at once.
+- **DNS bypass detection**: counts outbound port 53 to non-system DNS servers and TCP 853.
 - **Block / allow programs**: permanent, 30 minutes, 2 hours or until next restart; timed blocks expire automatically.
 - **Strict mode (off by default)**: only whitelisted programs can connect. It is a session-level restriction in the
   service; exiting or a service crash removes it automatically. Windows Firewall is not changed. Also offers a
@@ -57,7 +62,7 @@ WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a p
 - **Traffic page**: per-program inbound/outbound/down/up with a live 5-minute chart. Npcap counts packet headers only,
   not payload.
 - **DNS page**: latest domains, PID, program and result; no URLs or response contents are stored.
-- **Anti-network attack**: ET Open alerts, with categories for malware / exploit / DNS / TLS-JA3 / coinminer / phishing /
+- **Anti-network attack**: ET Open + ThreatFox alerts, with categories for malware / exploit / DNS / TLS-JA3 / coinminer / phishing /
   web_client / other (phishing is off by default). After a match you can apply a temporary manual block. Alerts only;
   no automatic blocking. The optional “Block new programs automatically after they go online” is the only exception and is off by default.
 - **Flow IDS and protection**: periodic beaconing, port/host scans, lateral movement and DNS anomalies; plus port scans,
@@ -125,8 +130,12 @@ WinAppGuard --doctor --json                    # read-only diagnostics
 | ![IDS](docs/screenshots/06-ids.png) | ![Traffic](docs/screenshots/07-traffic.png) |
 | **DNS** | **LAN** |
 | ![DNS](docs/screenshots/08-dns.png) | ![LAN](docs/screenshots/10-lan.png) |
-| **Blocklist** | **Strict-mode whitelist** |
-| ![Blocklist](docs/screenshots/02-rules.png) | ![Whitelist](docs/screenshots/05-whitelist.png) |
+| **LAN devices** | **Detection health** |
+| ![LAN devices](docs/screenshots/20-lan-devices.png) | ![Detection health](docs/screenshots/18-health.png) |
+| **Program profiles** | **Blocklist** |
+| ![Program profiles](docs/screenshots/19-profiles.png) | ![Blocklist](docs/screenshots/02-rules.png) |
+| **Strict-mode whitelist** | **New-program alerts** |
+| ![Whitelist](docs/screenshots/05-whitelist.png) | ![New programs](docs/screenshots/17-new-programs.png) |
 | **Settings** | **Anti-network attack settings** |
 | ![Settings](docs/screenshots/03-settings.png) | ![Network settings](docs/screenshots/16-network-settings.png) |
 
@@ -142,7 +151,7 @@ Download from [Releases](https://github.com/lovercyh/winappguard/releases):
 | **`WinAppGuardSetup.exe`** | Install / repair (UI and service are bundled inside) |
 | **`WinAppGuardUninstall.exe`** | Full uninstall |
 
-- Double-click Setup: install if missing, repair if installed; creates a desktop shortcut.
+- Double-click Setup: install if missing, repair if installed; creates a desktop shortcut and starts the UI afterwards.
 - Double-click Uninstall: removes the service, WFP rules/sublayer, shortcut, auto-start task, records, settings, key and
   install folder.
 - Install/repair asks for administrator rights once; the UI runs as a normal user and asks again when changing rules.

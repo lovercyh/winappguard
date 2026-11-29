@@ -74,8 +74,14 @@ public sealed partial class MainForm
         if (dnsBypass is not null)
         {
             _etwHealthLabel.Text += "\n" + (Localizer.IsEnglish
-                ? $"DNS bypass: {dnsBypass.Count} event(s); last={dnsBypass.LastRemote} {dnsBypass.LastUtc?.ToLocalTime():HH:mm:ss}"
-                : $"DNS 绕过：{dnsBypass.Count} 次；最近 {dnsBypass.LastRemote} {dnsBypass.LastUtc?.ToLocalTime():HH:mm:ss}");
+                ? $"DNS bypass: {dnsBypass.Count} event(s)" +
+                  (string.IsNullOrWhiteSpace(dnsBypass.LastRemote)
+                      ? string.Empty
+                      : $"; last={dnsBypass.LastRemote} {dnsBypass.LastUtc?.ToLocalTime():HH:mm:ss}")
+                : $"DNS 绕过：{dnsBypass.Count} 次" +
+                  (string.IsNullOrWhiteSpace(dnsBypass.LastRemote)
+                      ? string.Empty
+                      : $"；最近 {dnsBypass.LastRemote} {dnsBypass.LastUtc?.ToLocalTime():HH:mm:ss}"));
         }
 
         var ioc = status.Ioc;

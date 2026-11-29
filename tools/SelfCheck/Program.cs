@@ -1706,10 +1706,44 @@ internal static class Program
             Application.DoEvents();
             RenderFormTo(form, Path.Combine(outputDir, "15-anti-network-attack.png"));
 
+            // 6.0：检测健康度、程序画像、局域网设备三张新图。
+            var docsStatus = BuildDocsStatus();
+
+            TrySelectTab(form, "_tabDetectionHealth");
+            InvokePrivate(form, "UpdateHealthPage", new object?[] { docsStatus });
+            Application.DoEvents();
+            RenderFormTo(form, Path.Combine(outputDir, "18-health.png"));
+
+            TrySelectTab(form, "_tabProgramProfiles");
+            InvokePrivate(form, "UpdateProgramProfilePage", new object?[] { docsStatus });
+            Application.DoEvents();
+            RenderFormTo(form, Path.Combine(outputDir, "19-profiles.png"));
+
+            TrySelectTab(form, "_tabLanDevices");
+            InvokePrivate(form, "RebuildLanDevicesView", null);
+            Application.DoEvents();
+            RenderFormTo(form, Path.Combine(outputDir, "20-lan-devices.png"));
+
             TrySelectTab(form, "_tabRules");
             Application.DoEvents();
+
+            // 选中「游戏」分组，让「删除本组规则」按钮处于可用状态。
+            if (TryGetField<ComboBox>(form, "_rulesGroupCombo", out var docsRulesGroup)
+                && docsRulesGroup.Items.Count > 2)
+            {
+                docsRulesGroup.SelectedIndex = 2;
+            }
+
+            Application.DoEvents();
+
+            TrySetField(form, "_rulesSummaryBase", "黑名单共 3 条");
+            InvokePrivate(form, "UpdateRulesSummaryText", null);
+            Application.DoEvents();
+
             RenderFormTo(form, Path.Combine(outputDir, "02-rules.png"));
             TrySelectTab(form, "_tabWhitelist");
+            TrySetField(form, "_whitelistSummaryBase", "白名单共 1 个程序");
+            InvokePrivate(form, "UpdateWhitelistSummaryText", null);
             Application.DoEvents();
             RenderFormTo(form, Path.Combine(outputDir, "05-whitelist.png"));
 
@@ -2973,7 +3007,7 @@ internal static class Program
         TrySetField(form, "_ndSettings", new NetworkDetectionSettingsDto
         {
             Enabled = true,
-            RuleProfile = "standard",
+            RuleProfile = "curated",
             Notify = true,
             RetentionDays = 30,
             CaptureDeviceId = string.Empty,
@@ -2986,8 +3020,8 @@ internal static class Program
             Collecting = true,
             SuricataVersion = "8.0.7",
             RulesVersion = "ET Open 7.0.3",
-            RuleCount = 12_528,
-            RuleProfile = "standard",
+            RuleCount = 48_227,
+            RuleProfile = "curated",
             EventsSeen = 184_210,
             EventsLost = 0,
             AlertsNew = 2,
@@ -2999,6 +3033,101 @@ internal static class Program
 
         TrySetField(form, "_ndSignature", null!);
         InvokePrivate(form, "RebuildNetworkDetection", null);
+    }
+
+    /// <summary>
+    /// 6.0：健康度 / 程序画像两张图需要的状态样本。
+    /// 只用于 `--render-docs`，不会写任何真实统计。
+    /// </summary>
+    private static ServiceStatus BuildDocsStatus()
+    {
+        var now = DateTime.UtcNow;
+
+        return new ServiceStatus
+        {
+            ServiceVersion = "6.0.3",
+            ProcessEtw = new ProcessEtwStatusDto
+            {
+                Enabled = true,
+                Running = true,
+                TableEntries = 42,
+                EventsSeen = 18_432,
+                ParseFailures = 0,
+                LolbinMatches = 3,
+                LastEventUtc = now.AddSeconds(-2),
+            },
+            DnsBypass = new DnsBypassStatusDto
+            {
+                Count = 0,
+                LastRemote = string.Empty,
+            },
+            Ioc = new IocStatusDto
+            {
+                Enabled = true,
+                Loaded = true,
+                Count = 116_672,
+                MinConfidence = 75,
+                Matches = 6,
+                SourceUtc = now.AddDays(-1),
+            },
+            Modules = new List<ModuleStatusDto>
+            {
+                new() { Order = 0, Name = "process-etw", State = "Running", Detail = "etw" },
+                new() { Order = 1, Name = "program-profile", State = "Running", Detail = "5 profiles" },
+                new() { Order = 2, Name = "rules", State = "Running", Detail = "tamperRebuilt=0, expiredPurged=0" },
+                new() { Order = 3, Name = "audit", State = "Running", Detail = "collecting" },
+                new() { Order = 4, Name = "traffic", State = "Running", Detail = "collecting" },
+                new() { Order = 5, Name = "traffic-capture", State = "Running", Detail = "collecting" },
+                new() { Order = 6, Name = "dns", State = "Running", Detail = "collecting" },
+                new() { Order = 7, Name = "ids", State = "Running", Detail = "enabled" },
+                new() { Order = 8, Name = "antiscan", State = "Running", Detail = "collecting" },
+                new() { Order = 9, Name = "lan", State = "Running", Detail = "collecting" },
+                new() { Order = 10, Name = "config-integrity", State = "Running", Detail = "monitoring" },
+                new() { Order = 11, Name = "network-detection", State = "Running", Detail = "enabled" },
+                new() { Order = 12, Name = "new-program-guard", State = "Running", Detail = "ready" },
+                new() { Order = 13, Name = "control-plane", State = "Running", Detail = "listening" },
+            },
+            ProgramProfiles = new List<ProgramProfileDto>
+            {
+                new()
+                {
+                    Path = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    AlertCount = 12,
+                    EwmaAlertsPerHour = 3.20,
+                    ColdStart = true,
+                },
+                new()
+                {
+                    Path = @"C:\Program Files (x86)\Steam\steam.exe",
+                    AlertCount = 4,
+                    EwmaAlertsPerHour = 0.80,
+                    ColdStart = true,
+                },
+                new()
+                {
+                    Path = @"C:\Program Files\SomeGame\game.exe",
+                    AlertCount = 9,
+                    EwmaAlertsPerHour = 5.40,
+                    ColdStart = true,
+                },
+                new()
+                {
+                    Path = @"C:\Windows\System32\rundll32.exe",
+                    AlertCount = 2,
+                    EwmaAlertsPerHour = 0.40,
+                    ColdStart = false,
+                    LolbinRule = "LOLBIN-RUNDLL32-SCRIPT",
+                },
+                new()
+                {
+                    Path = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    AlertCount = 5,
+                    EwmaAlertsPerHour = 1.60,
+                    ColdStart = false,
+                    LolbinRule = "LOLBIN-POWERSHELL-ENCODED",
+                },
+            },
+        };
     }
 
     private static DnsDto MakeDocsDns(
@@ -3200,7 +3329,7 @@ internal static class Program
             var settings = new NetworkDetectionSettingsDto
             {
                 Enabled = true,
-                RuleProfile = "standard",
+                RuleProfile = "curated",
                 Notify = true,
                 RetentionDays = 30,
                 EnabledRuleCategories = NetworkRuleCategories.DefaultEnabled.ToList(),

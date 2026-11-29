@@ -506,26 +506,27 @@ internal static class IdsHost
         var minutes = Math.Clamp(request.IdsBlockMinutes, 1, 60);
         var targets = new List<(string Kind, string Target)>();
         var failure = string.Empty;
+        var endpoint = ResolveEndpoint(alert);
 
-        switch (alert.EndpointKind)
+        switch (endpoint.Kind)
         {
-            case "ip-port" when !string.IsNullOrWhiteSpace(alert.RemoteAddress) && alert.RemotePort > 0:
+            case "ip-port" when !string.IsNullOrWhiteSpace(endpoint.Address) && endpoint.Port > 0:
                 targets.Add((
                     "ip-port",
                     string.IsNullOrWhiteSpace(alert.Protocol)
-                        ? $"{alert.RemoteAddress}|{alert.RemotePort}"
-                        : $"{alert.RemoteAddress}|{alert.RemotePort}|{alert.Protocol}"));
+                        ? $"{endpoint.Address}|{endpoint.Port}"
+                        : $"{endpoint.Address}|{endpoint.Port}|{alert.Protocol}"));
                 break;
 
-            case "ip" when !string.IsNullOrWhiteSpace(alert.RemoteAddress):
-                targets.Add(("ip", alert.RemoteAddress!));
+            case "ip" when !string.IsNullOrWhiteSpace(endpoint.Address):
+                targets.Add(("ip", endpoint.Address!));
                 break;
 
             case "domain":
             {
-                var domain = string.IsNullOrWhiteSpace(alert.RemoteAddress)
+                var domain = string.IsNullOrWhiteSpace(endpoint.Address)
                     ? alert.Target
-                    : alert.RemoteAddress!;
+                    : endpoint.Address!;
 
                 try
                 {
@@ -974,26 +975,73 @@ internal static class IdsHost
     private static string AlertStatus(string id)
         => _state.AlertStatuses.TryGetValue(id, out var status) ? status : "new";
 
-    private static IdsAlertDto ToDto(IdsAlert alert) => new()
+    private static IdsAlertDto ToDto(IdsAlert alert)
     {
-        Id = alert.Id,
-        TimeUtc = alert.TimeUtc,
-        Severity = alert.Severity,
-        RuleId = alert.RuleId,
-        RuleName = alert.RuleName,
-        Pid = alert.Pid,
-        ProcessName = alert.ProcessName,
-        ProcessPath = alert.ProcessPath,
-        Target = alert.Target,
-        Evidence = alert.Evidence,
-        Status = AlertStatus(alert.Id),
-        RemoteAddress = alert.RemoteAddress,
-        RemotePort = alert.RemotePort,
-        LocalAddress = alert.LocalAddress,
-        LocalPort = alert.LocalPort,
-        Protocol = alert.Protocol,
-        EndpointKind = alert.EndpointKind,
-    };
+        var endpoint = ResolveEndpoint(alert);
+
+        return new IdsAlertDto
+        {
+            Id = alert.Id,
+            TimeUtc = alert.TimeUtc,
+            Severity = alert.Severity,
+            RuleId = alert.RuleId,
+            RuleName = alert.RuleName,
+            Pid = alert.Pid,
+            ProcessName = alert.ProcessName,
+            ProcessPath = alert.ProcessPath,
+            Target = alert.Target,
+            Evidence = alert.Evidence,
+            Status = AlertStatus(alert.Id),
+            RemoteAddress = endpoint.Address,
+            RemotePort = endpoint.Port,
+            LocalAddress = alert.LocalAddress,
+            LocalPort = alert.LocalPort,
+            Protocol = alert.Protocol,
+            EndpointKind = endpoint.Kind,
+        };
+    }
+
+    private static (string Kind, string? Address, int Port) ResolveEndpoint(IdsAlert alert)
+    {
+        var address = alert.RemoteAddress ?? string.Empty;
+        var port = alert.RemotePort;
+
+        if (alert.EndpointKind is "ip-port" or "ip" or "domain"
+            && (address.Length > 0 || alert.EndpointKind == "domain"))
+        {
+            return (alert.EndpointKind, address, port);
+        }
+
+        var target = alert.Target?.Trim() ?? string.Empty;
+
+        if (target.Length == 0
+            || target.StartsWith("host:", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith("port:", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("none", null, 0);
+        }
+
+        var colon = target.LastIndexOf(':');
+
+        if (colon > 0
+            && int.TryParse(target[(colon + 1)..], out var parsedPort)
+            && IPAddress.TryParse(target[..colon], out var parsedAddress))
+        {
+            return ("ip-port", parsedAddress.ToString(), parsedPort);
+        }
+
+        if (IPAddress.TryParse(target, out var plainAddress))
+        {
+            return ("ip", plainAddress.ToString(), 0);
+        }
+
+        if (target.Contains('.') && !target.Contains(' ') && !target.Contains(':'))
+        {
+            return ("domain", target, 0);
+        }
+
+        return ("none", null, 0);
+    }
 
     private static IdsSuppressionDto ToDto(IdsSuppression suppression) => new()
     {

@@ -19694,6 +19694,9 @@ internal static class Program
             "System.Net.Sockets.SocketError",
             "System.Net.Sockets.SocketException",
             "System.Net.WebUtility",
+            "System.Net.EndPoint",
+            "System.Net.Sockets.SocketOptionLevel",
+            "System.Net.Sockets.SocketOptionName",
         };
 
         // 预期中的联网类型：IP 归属查询（Core/IpOwnershipLookup.cs）需要它们。

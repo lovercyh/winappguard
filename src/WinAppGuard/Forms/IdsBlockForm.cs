@@ -1,3 +1,4 @@
+using System.Net;
 using WinAppGuard.Contracts;
 using WinAppGuard.Core;
 using WinAppGuard.Localization;
@@ -29,12 +30,11 @@ internal sealed class IdsBlockForm : Form
         AutoScaleMode = AutoScaleMode.Font;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        MinimumSize = new Size(560, 320);
-        ClientSize = new Size(560, 320);
+        MinimumSize = new Size(640, 360);
+        ClientSize = new Size(640, 360);
 
-        var remoteAvailable = alert.EndpointKind is "ip-port" or "ip" or "domain"
-                              && (!string.IsNullOrWhiteSpace(alert.RemoteAddress)
-                                  || !string.IsNullOrWhiteSpace(alert.Target));
+        var endpointKind = ResolveEndpoint(alert, out var remoteAddress, out var remotePort);
+        var remoteAvailable = endpointKind is "ip-port" or "ip" or "domain";
 
         var programAvailable = !string.IsNullOrWhiteSpace(alert.ProcessPath)
                                && !ProtectedProcesses.IsProtected(alert.ProcessPath, out _);
@@ -53,7 +53,7 @@ internal sealed class IdsBlockForm : Form
         layout.Controls.Add(new Label
         {
             AutoSize = true,
-            MaximumSize = new Size(510, 0),
+            MaximumSize = new Size(590, 0),
             Text = Localizer.F(
                 "规则：{0}\n程序：{1}\n目标：{2}",
                 alert.RuleName,
@@ -64,23 +64,32 @@ internal sealed class IdsBlockForm : Form
         _remoteRadio = new RadioButton
         {
             AutoSize = true,
-            MaximumSize = new Size(520, 0),
+            MaximumSize = new Size(590, 0),
             Enabled = remoteAvailable,
             Checked = remoteAvailable,
-            Text = DescribeRemote(alert, remoteAvailable),
+            Text = DescribeRemote(endpointKind, remoteAddress, remotePort),
         };
 
         _programRadio = new RadioButton
         {
             AutoSize = true,
-            MaximumSize = new Size(520, 0),
+            MaximumSize = new Size(590, 0),
             Enabled = programAvailable,
             Checked = !remoteAvailable && programAvailable,
             Text = programAvailable
-                ? Localizer.F(
-                    "拦截此程序（加入黑名单）：{0}",
-                    alert.ProcessPath ?? alert.ProcessName)
+                ? Localizer.T("拦截此程序（加入黑名单）")
                 : Localizer.T("拦截此程序（不可用：没有程序路径或属于系统关键进程）"),
+        };
+
+        var programPathLabel = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            ForeColor = SystemColors.GrayText,
+            Margin = new Padding(20, 0, 0, 0),
+            Text = programAvailable
+                ? (alert.ProcessPath ?? alert.ProcessName)
+                : Localizer.T("—"),
         };
 
         var choicePanel = new FlowLayoutPanel
@@ -92,6 +101,7 @@ internal sealed class IdsBlockForm : Form
         };
         choicePanel.Controls.Add(_remoteRadio);
         choicePanel.Controls.Add(_programRadio);
+        choicePanel.Controls.Add(programPathLabel);
         layout.Controls.Add(choicePanel, 0, 1);
 
         var durationPanel = new FlowLayoutPanel
@@ -120,7 +130,7 @@ internal sealed class IdsBlockForm : Form
         {
             AutoSize = true,
             ForeColor = Color.FromArgb(150, 90, 0),
-            MaximumSize = new Size(510, 0),
+            MaximumSize = new Size(590, 0),
             Margin = new Padding(0, 10, 0, 0),
             Text = Localizer.T(
                 "远端拦截是临时 WFP 过滤器，服务重启后自动解除；" +
@@ -157,19 +167,71 @@ internal sealed class IdsBlockForm : Form
 
     internal bool ProgramAvailable { get; }
 
-    private static string DescribeRemote(IdsAlertDto alert, bool available)
+    private static string DescribeRemote(string kind, string address, int port)
     {
-        if (!available)
+        if (kind == "none")
         {
             return Localizer.T("拦截远端（不可用：这条告警没有单一远端目标）");
         }
 
-        return alert.EndpointKind == "domain"
-            ? Localizer.F("拦截远端域名 {0}（解析后按 IP 拦截）", alert.Target)
+        return kind == "domain"
+            ? Localizer.F("拦截远端域名 {0}（解析后按 IP 拦截）", address)
             : Localizer.F(
                 "拦截远端 {0}{1}",
-                alert.RemoteAddress,
-                alert.RemotePort > 0 ? $":{alert.RemotePort}" : string.Empty);
+                address,
+                port > 0 ? $":{port}" : string.Empty);
+    }
+
+    /// <summary>
+    /// 6.0.4：旧告警没有 EndpointKind 字段，从 Target 反推。
+    /// 兼容 "IP:端口"、"纯 IP"、"域名"；"host:x"/"port:y" 视为无单一远端。
+    /// </summary>
+    private static string ResolveEndpoint(IdsAlertDto alert, out string address, out int port)
+    {
+        address = alert.RemoteAddress ?? string.Empty;
+        port = alert.RemotePort;
+
+        if (alert.EndpointKind is "ip-port" or "ip" or "domain"
+            && (address.Length > 0 || alert.EndpointKind == "domain"))
+        {
+            return alert.EndpointKind;
+        }
+
+        var target = alert.Target?.Trim() ?? string.Empty;
+
+        if (target.Length == 0
+            || target.StartsWith("host:", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith("port:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "none";
+        }
+
+        var colon = target.LastIndexOf(':');
+
+        if (colon > 0
+            && int.TryParse(target[(colon + 1)..], out var parsedPort)
+            && IPAddress.TryParse(target[..colon], out var parsedAddress))
+        {
+            address = parsedAddress.ToString();
+            port = parsedPort;
+            return "ip-port";
+        }
+
+        if (IPAddress.TryParse(target, out var plainAddress))
+        {
+            address = plainAddress.ToString();
+            port = 0;
+            return "ip";
+        }
+
+        if (target.Contains('.') && !target.Contains(' ') && !target.Contains(':'))
+        {
+            address = target;
+            port = 0;
+            return "domain";
+        }
+
+        return "none";
     }
 
     private void UpdateState()

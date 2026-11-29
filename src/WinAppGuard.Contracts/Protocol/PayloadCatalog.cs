@@ -17,6 +17,7 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.QueryAntiScan
             or ServiceProtocol.Commands.QueryLan
             or ServiceProtocol.Commands.ScanLan
+            or ServiceProtocol.Commands.StopLanScan
             or ServiceProtocol.Commands.QueryDnsSecurity
             or ServiceProtocol.Commands.QueryIpv6Security
             or ServiceProtocol.Commands.QueryConfigIntegrity
@@ -174,6 +175,7 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.ClearAntiScan
             or ServiceProtocol.Commands.ConfigureLan
             or ServiceProtocol.Commands.ScanLan
+            or ServiceProtocol.Commands.StopLanScan
             or ServiceProtocol.Commands.ClearLan
             or ServiceProtocol.Commands.TrustLan
             or ServiceProtocol.Commands.BlockLanDhcp

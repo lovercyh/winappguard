@@ -58,6 +58,17 @@ public sealed class PayloadCatalogTests
     }
 
     [Fact]
+    public void StopLanScanReturnsQueryView()
+    {
+        Assert.Equal(
+            typeof(EmptyPayload),
+            PayloadCatalog.RequestTypeFor(ServiceProtocol.Commands.StopLanScan));
+        Assert.Equal(
+            typeof(QueryView),
+            PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.StopLanScan));
+    }
+
+    [Fact]
     public void UnknownCommandIsNotMappedToReadPayload()
     {
         Assert.Throws<InvalidOperationException>(

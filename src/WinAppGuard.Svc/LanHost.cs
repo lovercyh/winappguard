@@ -51,6 +51,7 @@ internal static class LanHost
     private static DateTime? _scanStartedUtc;
     private static DateTime? _scanFinishedUtc;
     private static string? _scanMessage;
+    private static CancellationTokenSource? _scanCts;
 
     internal static bool Collecting
     {
@@ -345,6 +346,7 @@ internal static class LanHost
     internal static QueryView Scan(ServiceRequest request)
     {
         LanAnalyzer? analyzer;
+        CancellationTokenSource cancellation;
 
         lock (Gate)
         {
@@ -360,16 +362,12 @@ internal static class LanHost
                 return new QueryView
                 {
                     Ok = true,
-                    LanStatus = new LanStatusDto
-                    {
-                        Collecting = _capture?.IsRunning == true,
-                        Scanning = true,
-                        ScanStartedUtc = _scanStartedUtc,
-                        ScanMessage = "扫描正在进行中…",
-                    },
+                    LanStatus = BuildScanStatusLocked("扫描正在进行中…"),
                 };
             }
 
+            cancellation = new CancellationTokenSource();
+            _scanCts = cancellation;
             _scanning = true;
             _scanStartedUtc = DateTime.UtcNow;
             _scanFinishedUtc = null;
@@ -381,7 +379,8 @@ internal static class LanHost
             try
             {
                 var adapters = GetScanAdapters();
-                var devices = await LanDeviceScanner.ScanAsync(adapters, ScanTimeout);
+                var devices = await LanDeviceScanner.ScanAsync(
+                    adapters, ScanTimeout, cancellation.Token);
                 var now = DateTime.UtcNow;
 
                 analyzer.UpsertDevices(
@@ -400,6 +399,12 @@ internal static class LanHost
 
                 lock (Gate)
                 {
+                    if (!ReferenceEquals(_scanCts, cancellation))
+                    {
+                        return;
+                    }
+
+                    _scanCts = null;
                     _scanning = false;
                     _scanFinishedUtc = now;
                     _scanMessage = $"扫描完成，发现 {devices.Count} 台设备。";
@@ -410,16 +415,37 @@ internal static class LanHost
                     "WAG-LAN-049",
                     $"LAN scan finished: adapters={adapters.Count}, devices={devices.Count}.");
             }
+            catch (OperationCanceledException)
+            {
+                lock (Gate)
+                {
+                    if (ReferenceEquals(_scanCts, cancellation))
+                    {
+                        _scanCts = null;
+                        _scanning = false;
+                        _scanFinishedUtc = DateTime.UtcNow;
+                        _scanMessage = "扫描已停止。";
+                    }
+                }
+            }
             catch (Exception ex)
             {
                 lock (Gate)
                 {
-                    _scanning = false;
-                    _scanFinishedUtc = DateTime.UtcNow;
-                    _scanMessage = $"扫描失败：{ex.Message}";
+                    if (ReferenceEquals(_scanCts, cancellation))
+                    {
+                        _scanCts = null;
+                        _scanning = false;
+                        _scanFinishedUtc = DateTime.UtcNow;
+                        _scanMessage = $"扫描失败：{ex.Message}";
+                    }
                 }
 
                 ServiceLog.Warning("WAG-LAN-050", "LAN scan failed.", ex);
+            }
+            finally
+            {
+                cancellation.Dispose();
             }
         });
 
@@ -428,17 +454,51 @@ internal static class LanHost
             return new QueryView
             {
                 Ok = true,
-                LanStatus = new LanStatusDto
-                {
-                    Collecting = _capture?.IsRunning == true,
-                    Scanning = _scanning,
-                    ScanStartedUtc = _scanStartedUtc,
-                    ScanFinishedUtc = _scanFinishedUtc,
-                    ScanMessage = _scanMessage,
-                },
+                LanStatus = BuildScanStatusLocked(_scanMessage),
             };
         }
     }
+
+    internal static QueryView StopScan(ServiceRequest request)
+    {
+        lock (Gate)
+        {
+            if (!_scanning)
+            {
+                return new QueryView
+                {
+                    Ok = true,
+                    LanStatus = BuildScanStatusLocked(_scanMessage),
+                };
+            }
+
+            _scanCts?.Cancel();
+            _scanCts = null;
+            _scanning = false;
+            _scanFinishedUtc = DateTime.UtcNow;
+            _scanMessage = "扫描已停止。";
+        }
+
+        ServiceLog.Operation("WAG-LAN-051", "LAN scan stopped by user.");
+
+        lock (Gate)
+        {
+            return new QueryView
+            {
+                Ok = true,
+                LanStatus = BuildScanStatusLocked(_scanMessage),
+            };
+        }
+    }
+
+    private static LanStatusDto BuildScanStatusLocked(string? message) => new()
+    {
+        Collecting = _capture?.IsRunning == true,
+        Scanning = _scanning,
+        ScanStartedUtc = _scanStartedUtc,
+        ScanFinishedUtc = _scanFinishedUtc,
+        ScanMessage = message,
+    };
 
     private static List<LanScanAdapter> GetScanAdapters()
     {

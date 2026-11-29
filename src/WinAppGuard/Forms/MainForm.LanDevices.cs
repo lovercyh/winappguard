@@ -11,6 +11,7 @@ public sealed partial class MainForm
     private DataGridView _lanDeviceGrid = null!;
     private Button _lanDeviceTrustButton = null!;
     private Button _lanDeviceScanButton = null!;
+    private Button _lanDeviceScanStopButton = null!;
     private Label _lanDeviceScanStatus = null!;
     private System.Windows.Forms.Timer? _lanScanTimer;
 
@@ -41,6 +42,15 @@ public sealed partial class MainForm
         };
         _lanDeviceScanButton.Click += OnLanDeviceScanClick;
         top.Controls.Add(_lanDeviceScanButton);
+
+        _lanDeviceScanStopButton = new Button
+        {
+            Text = Localizer.T("停止扫描"),
+            AutoSize = true,
+            Enabled = false,
+        };
+        _lanDeviceScanStopButton.Click += OnLanDeviceScanStopClick;
+        top.Controls.Add(_lanDeviceScanStopButton);
 
         _lanDeviceTrustButton = new Button
         {
@@ -158,7 +168,7 @@ public sealed partial class MainForm
                 : Localizer.T("尚未扫描");
         }
 
-        _lanDeviceScanButton.Enabled = !(status?.Scanning ?? false);
+        SetScanBusy(status?.Scanning == true);
         _lanScanTimer ??= null;
     }
 
@@ -175,7 +185,7 @@ public sealed partial class MainForm
             return;
         }
 
-        _lanDeviceScanButton.Enabled = false;
+        SetScanBusy(true);
         _lanDeviceScanStatus.Text = Localizer.T("正在扫描局域网…");
 
         try
@@ -187,6 +197,8 @@ public sealed partial class MainForm
 
             if (response is null)
             {
+                SetScanBusy(false);
+                _lanDeviceScanStatus.Text = Localizer.T("扫描失败");
                 return;
             }
 
@@ -199,10 +211,44 @@ public sealed partial class MainForm
         }
         catch (Exception ex)
         {
+            SetScanBusy(false);
             _lanDeviceScanStatus.Text = Localizer.T("扫描失败");
             ShowError(Localizer.T("扫描局域网失败"), ex, "LAN scan failed");
-            _lanDeviceScanButton.Enabled = true;
         }
+    }
+
+    private async void OnLanDeviceScanStopClick(object? sender, EventArgs e)
+    {
+        _lanDeviceScanStopButton.Enabled = false;
+        _lanDeviceScanStatus.Text = Localizer.T("正在停止扫描…");
+
+        try
+        {
+            var response = await CallServiceAsync<QueryView>(
+                ServiceProtocol.Commands.StopLanScan,
+                new ServiceRequest(),
+                Localizer.T("停止扫描"));
+
+            if (response?.LanStatus is { } status && !string.IsNullOrWhiteSpace(status.ScanMessage))
+            {
+                _lanDeviceScanStatus.Text = status.ScanMessage;
+            }
+
+            _lanScanTimer?.Stop();
+            SetScanBusy(false);
+        }
+        catch (Exception ex)
+        {
+            _lanScanTimer?.Stop();
+            SetScanBusy(false);
+            ShowError(Localizer.T("停止扫描失败"), ex, "Failed to stop the LAN scan");
+        }
+    }
+
+    private void SetScanBusy(bool busy)
+    {
+        _lanDeviceScanButton.Enabled = !busy;
+        _lanDeviceScanStopButton.Enabled = busy;
     }
 
     private async void OnLanScanTimerTick(object? sender, EventArgs e)
@@ -217,7 +263,7 @@ public sealed partial class MainForm
         }
 
         _lanScanTimer?.Stop();
-        _lanDeviceScanButton.Enabled = true;
+        SetScanBusy(false);
     }
 
     private void OnLanDeviceTrustClick(object? sender, EventArgs e)

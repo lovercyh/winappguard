@@ -311,6 +311,12 @@ internal static class ServiceCatalog
 
         Route(
             router,
+            ServiceProtocol.Commands.StopLanScan,
+            LanModule,
+            context => LanHost.StopScan(context.Request));
+
+        Route(
+            router,
             ServiceProtocol.Commands.ConfigureLan,
             LanModule,
             context => LanHost.Configure(context.Request));

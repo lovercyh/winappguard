@@ -93,7 +93,8 @@ public static class PayloadCatalog
             => typeof(AntiScanCommand),
 
         ServiceProtocol.Commands.ConfigureLan or ServiceProtocol.Commands.ClearLan
-            or ServiceProtocol.Commands.TrustLan or ServiceProtocol.Commands.BlockLanDhcp
+            or ServiceProtocol.Commands.TrustLan
+            or ServiceProtocol.Commands.UntrustLan or ServiceProtocol.Commands.BlockLanDhcp
             or ServiceProtocol.Commands.ResetLanBaseline
             => typeof(LanCommand),
 
@@ -178,6 +179,7 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.StopLanScan
             or ServiceProtocol.Commands.ClearLan
             or ServiceProtocol.Commands.TrustLan
+            or ServiceProtocol.Commands.UntrustLan
             or ServiceProtocol.Commands.BlockLanDhcp
             or ServiceProtocol.Commands.ResetLanBaseline
             or ServiceProtocol.Commands.TrustDnsServer

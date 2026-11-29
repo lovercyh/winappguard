@@ -677,6 +677,7 @@ internal static class LanHost
             LanDhcpServers = snapshot.DhcpServers.Select(ToDto).ToList(),
             LanBlocks = snapshot.Blocks.Select(ToDto).ToList(),
             LanDevices = BuildDeviceDtos(analyzer, nameSources),
+            LanTrustedDevices = BuildTrustedDeviceDtos(analyzer),
             LanSettings = ToDto(analyzer.Settings),
             NameResolutionStatus = new NameResolutionStatusDto
             {
@@ -795,6 +796,51 @@ internal static class LanHost
         SaveState();
         ServiceLog.Operation("WAG-LAN-009", $"Trusted {kind} {value}.");
         return Query(request);
+    }
+
+    internal static QueryView Untrust(ServiceRequest request)
+    {
+        LanAnalyzer? analyzer;
+
+        lock (Gate)
+        {
+            analyzer = _analyzer;
+        }
+
+        if (analyzer is null)
+        {
+            return Error(request, "局域网检测未启动。");
+        }
+
+        var kind = request.LanTrustKind;
+        var value = request.LanTrustValue;
+
+        if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(value))
+        {
+            return Error(request, "缺少取消信任的类型或目标。");
+        }
+
+        if (!analyzer.Untrust(kind, value.Trim()))
+        {
+            return Error(request, "找不到要取消信任的网关、DHCP 服务器或设备。");
+        }
+
+        SaveState();
+        ServiceLog.Operation("WAG-LAN-052", $"Untrusted {kind} {value}.");
+        return Query(request);
+    }
+
+    /// <summary>6.0.4：地址是否属于已信任设备，供 IDS / 反网络攻击过滤。</summary>
+    internal static bool IsTrustedAddress(string? address)
+    {
+        LanAnalyzer? analyzer;
+
+        lock (Gate)
+        {
+            analyzer = _analyzer;
+        }
+
+        return analyzer?.IsTrustedAddress(address) == true;
     }
 
     internal static QueryView ResetBaseline(ServiceRequest request)
@@ -1979,6 +2025,33 @@ internal static class LanHost
         FirstSeenUtc = item.FirstSeenUtc,
         Trusted = item.Trusted,
     };
+
+    private static List<LanTrustedDeviceDto> BuildTrustedDeviceDtos(LanAnalyzer analyzer)
+    {
+        var devices = analyzer.Devices
+            .GroupBy(device => device.Mac, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.OrderByDescending(item => item.LastSeenUtc).First(),
+                StringComparer.OrdinalIgnoreCase);
+
+        return analyzer.TrustedDevices
+            .Select(mac =>
+            {
+                devices.TryGetValue(mac, out var device);
+
+                return new LanTrustedDeviceDto
+                {
+                    Mac = mac,
+                    Ip = device?.Ip ?? string.Empty,
+                    Name = device?.Name ?? string.Empty,
+                    Vendor = device?.Vendor ?? string.Empty,
+                    LastSeenUtc = device?.LastSeenUtc,
+                };
+            })
+            .OrderBy(item => item.Mac, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 
     private static List<LanDeviceDto> BuildDeviceDtos(
         LanAnalyzer analyzer,

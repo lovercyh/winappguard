@@ -159,6 +159,7 @@ internal static class NetworkDetectionHost
             {
                 Ok = true,
                 NetworkAlerts = _alerts
+                    .Where(alert => !LanHost.IsTrustedAddress(alert.RemoteAddress))
                     .OrderByDescending(alert => alert.TimeUtc)
                     .Select(ToDto)
                     .ToList(),
@@ -518,6 +519,12 @@ internal static class NetworkDetectionHost
 
     private static void OnAlert(NetworkAlert alert)
     {
+        // 6.0.4：已信任的局域网设备不进入反网络攻击。
+        if (LanHost.IsTrustedAddress(alert.RemoteAddress))
+        {
+            return;
+        }
+
         lock (Gate)
         {
             if (!_started || !_state.Settings.Enabled)
@@ -630,6 +637,9 @@ internal static class NetworkDetectionHost
     private static NetworkDetectionStatusDto BuildStatusLocked()
     {
         var blocks = NetworkBlockHost.Snapshot();
+        var visible = _alerts
+            .Where(alert => !LanHost.IsTrustedAddress(alert.RemoteAddress))
+            .ToList();
 
         return new NetworkDetectionStatusDto
         {
@@ -644,9 +654,9 @@ internal static class NetworkDetectionHost
             LastError = _lastError ?? SuricataHost.LastError,
             EventsSeen = _reader?.EventsSeen ?? 0,
             EventsLost = _reader?.EventsLost ?? 0,
-            AlertsNew = _alerts.Count(alert => alert.Status == "new"),
-            AlertsTotal = _alerts.Count,
-            LastAlertUtc = _alerts.Count > 0 ? _alerts[0].TimeUtc : null,
+            AlertsNew = visible.Count(alert => alert.Status == "new"),
+            AlertsTotal = visible.Count,
+            LastAlertUtc = visible.Count > 0 ? visible[0].TimeUtc : null,
             ActiveBlocks = blocks.Count,
             EvePath = ServicePaths.SuricataEveFile,
             CaptureDeviceName = SuricataHost.CaptureDeviceName,

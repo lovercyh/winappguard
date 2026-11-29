@@ -335,6 +335,12 @@ internal static class ServiceCatalog
 
         Route(
             router,
+            ServiceProtocol.Commands.UntrustLan,
+            LanModule,
+            context => LanHost.Untrust(context.Request));
+
+        Route(
+            router,
             ServiceProtocol.Commands.BlockLanDhcp,
             LanModule,
             context => LanHost.Block(context.Request));

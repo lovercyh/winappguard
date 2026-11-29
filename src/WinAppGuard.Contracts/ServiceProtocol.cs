@@ -237,6 +237,9 @@ public static class ServiceProtocol
         /// <summary>4.2：信任当前网关 MAC / DHCP 服务器（写，需提权）。</summary>
         public const string TrustLan = "write.lan.trust";
 
+        /// <summary>6.0.4: remove a LAN trust entry.</summary>
+        public const string UntrustLan = "write.lan.untrust";
+
         /// <summary>4.2：临时阻断 / 解除某个 DHCP 服务器（写，需提权）。</summary>
         public const string BlockLanDhcp = "write.lan.block";
 

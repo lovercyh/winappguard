@@ -372,6 +372,7 @@ public sealed partial class MainForm
                 _lanServers = result.Value.Servers;
                 _lanBlocks = result.Value.Blocks;
                 _lanDevices = result.Value.Devices;
+                _lanTrustedDevices = result.Value.TrustedDevices;
                 _lanStatus = result.Value.Status;
                 _lanSettings = result.Value.Settings ?? _lanSettings;
                 ApplyLanSettingsToControls();
@@ -417,6 +418,7 @@ public sealed partial class MainForm
                     view.LanDhcpServers ?? new List<LanDhcpServerDto>(),
                     view.LanBlocks ?? new List<LanBlockDto>(),
                     view.LanDevices ?? new List<LanDeviceDto>(),
+                    view.LanTrustedDevices ?? new List<LanTrustedDeviceDto>(),
                     view.LanStatus,
                     view.LanSettings);
         }
@@ -432,6 +434,7 @@ public sealed partial class MainForm
         List<LanDhcpServerDto> Servers,
         List<LanBlockDto> Blocks,
         List<LanDeviceDto> Devices,
+        List<LanTrustedDeviceDto> TrustedDevices,
         LanStatusDto? Status,
         LanSettingsDto? Settings);
 
@@ -760,6 +763,8 @@ public sealed partial class MainForm
             _lanSignatureReset();
             _lanGateways = response.LanGateways ?? _lanGateways;
             _lanServers = response.LanDhcpServers ?? _lanServers;
+            _lanDevices = response.LanDevices ?? _lanDevices;
+            _lanTrustedDevices = response.LanTrustedDevices ?? _lanTrustedDevices;
             _lanStatus = response.LanStatus ?? _lanStatus;
             RebuildLanView();
             ShowTrayBalloon(Localizer.T("已信任"), Localizer.F("{0} 已写入基线。", value));

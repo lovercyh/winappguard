@@ -16,6 +16,10 @@ public sealed partial class MainForm
     private System.Windows.Forms.Timer? _lanScanTimer;
 
     private List<LanDeviceDto> _lanDevices = new();
+    private List<LanTrustedDeviceDto> _lanTrustedDevices = new();
+    private DataGridView _lanTrustedGrid = null!;
+    private Button _lanUntrustButton = null!;
+    private Label _lanTrustedLabel = null!;
 
     private void InitializeLanDevicePage()
     {
@@ -89,7 +93,62 @@ public sealed partial class MainForm
         AddLanDeviceColumn(Localizer.T("最近发现"), nameof(LanDeviceRow.LastSeen), 150);
         AddLanDeviceColumn(Localizer.T("信任"), nameof(LanDeviceRow.TrustedText), 70);
 
+        var trustedPanel = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 190,
+            Padding = new Padding(0, 6, 0, 0),
+        };
+
+        var trustedHeader = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 32,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+        };
+
+        _lanTrustedLabel = new Label
+        {
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Margin = new Padding(0, 6, 12, 0),
+            Text = Localizer.T("已信任设备（不会在反网络攻击 / IDS 中显示）"),
+        };
+        trustedHeader.Controls.Add(_lanTrustedLabel);
+
+        _lanUntrustButton = new Button
+        {
+            Text = Localizer.T("取消信任选中设备"),
+            AutoSize = true,
+            Enabled = false,
+        };
+        _lanUntrustButton.Click += OnLanUntrustClick;
+        trustedHeader.Controls.Add(_lanUntrustButton);
+
+        _lanTrustedGrid = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            ReadOnly = true,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AutoGenerateColumns = false,
+            RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+            BackgroundColor = Color.White,
+        };
+
+        AddLanTrustedColumn("MAC", nameof(LanTrustedRow.Mac), 150);
+        AddLanTrustedColumn("IP", nameof(LanTrustedRow.Ip), 120);
+        AddLanTrustedColumn(Localizer.T("设备名"), nameof(LanTrustedRow.Name), 160);
+        AddLanTrustedColumn(Localizer.T("厂商"), nameof(LanTrustedRow.Vendor), 180);
+        AddLanTrustedColumn(Localizer.T("最近发现"), nameof(LanTrustedRow.LastSeen), 150);
+
+        trustedPanel.Controls.Add(_lanTrustedGrid);
+        trustedPanel.Controls.Add(trustedHeader);
+
         _tabLanDevices.Controls.Add(_lanDeviceGrid);
+        _tabLanDevices.Controls.Add(trustedPanel);
         _tabLanDevices.Controls.Add(top);
         _protectionTabs.Controls.Add(_tabLanDevices);
 
@@ -100,6 +159,16 @@ public sealed partial class MainForm
     private void AddLanDeviceColumn(string header, string property, int width)
     {
         _lanDeviceGrid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = header,
+            DataPropertyName = property,
+            Width = width,
+        });
+    }
+
+    private void AddLanTrustedColumn(string header, string property, int width)
+    {
+        _lanTrustedGrid.Columns.Add(new DataGridViewTextBoxColumn
         {
             HeaderText = header,
             DataPropertyName = property,
@@ -170,6 +239,83 @@ public sealed partial class MainForm
 
         SetScanBusy(status?.Scanning == true);
         _lanScanTimer ??= null;
+
+        RebuildTrustedDevicesView();
+    }
+
+    private void RebuildTrustedDevicesView()
+    {
+        if (_lanTrustedGrid is null || _lanTrustedGrid.IsDisposed)
+        {
+            return;
+        }
+
+        var rows = _lanTrustedDevices
+            .Select(device => new LanTrustedRow(
+                device.Mac,
+                device.Ip,
+                string.IsNullOrWhiteSpace(device.Name) ? Localizer.T("未知设备") : device.Name,
+                device.Vendor,
+                device.LastSeenUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+                ?? string.Empty))
+            .ToList();
+
+        _lanTrustedGrid.DataSource = rows;
+        _lanUntrustButton.Enabled = rows.Count > 0;
+        _lanTrustedLabel.Text = Localizer.F(
+            "已信任设备（{0}）—— 不会在反网络攻击 / IDS 中显示",
+            rows.Count);
+    }
+
+    private async void OnLanUntrustClick(object? sender, EventArgs e)
+    {
+        if (_lanTrustedGrid.CurrentRow?.DataBoundItem is not LanTrustedRow row)
+        {
+            return;
+        }
+
+        var confirmed = ConfirmForm.Show(
+            owner: DialogOwner,
+            title: Localizer.T("取消信任设备"),
+            question: Localizer.F("确定取消信任「{0}」吗？", row.Mac),
+            details: new[]
+            {
+                new KeyValuePair<string, string>("MAC", row.Mac),
+                new KeyValuePair<string, string>("IP", row.Ip),
+            },
+            warnings: new[]
+            {
+                "取消后该设备重新参与局域网检测，并可能再次出现在反网络攻击 / IDS 中。",
+            },
+            confirmText: Localizer.T("取消信任"));
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            var response = await CallServiceAsync<QueryView>(
+                ServiceProtocol.Commands.UntrustLan,
+                new ServiceRequest
+                {
+                    LanTrustKind = "device",
+                    LanTrustValue = row.Mac,
+                },
+                Localizer.T("取消信任设备"));
+
+            if (response is null)
+            {
+                return;
+            }
+
+            await RefreshLanAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowError(Localizer.T("取消信任失败"), ex, "Failed to untrust the LAN device");
+        }
     }
 
     private async void OnLanDeviceScanClick(object? sender, EventArgs e)
@@ -275,6 +421,13 @@ public sealed partial class MainForm
 
         TrustLan("device", row.Mac, Localizer.T("信任局域网设备"));
     }
+
+    private sealed record LanTrustedRow(
+        string Mac,
+        string Ip,
+        string Name,
+        string Vendor,
+        string LastSeen);
 
     private sealed record LanDeviceRow(
         string Name,

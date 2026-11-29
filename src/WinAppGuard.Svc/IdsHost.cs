@@ -288,6 +288,9 @@ internal static class IdsHost
             }
         }
 
+        // 6.0.4：已信任的局域网设备不进入 IDS。
+        raised.RemoveAll(IsTrustedAlert);
+
         if (raised.Count == 0)
         {
             return;
@@ -353,6 +356,7 @@ internal static class IdsHost
         lock (Gate)
         {
             alerts = _alerts
+                .Where(alert => !IsTrustedAlert(alert))
                 .Select(ToDto)
                 .ToList();
 
@@ -880,6 +884,31 @@ internal static class IdsHost
         };
     }
 
+    private static bool IsTrustedAlert(IdsAlert alert)
+    {
+        if (LanHost.IsTrustedAddress(alert.RemoteAddress))
+        {
+            return true;
+        }
+
+        var target = alert.Target?.Trim() ?? string.Empty;
+
+        if (target.Length == 0)
+        {
+            return false;
+        }
+
+        var colon = target.LastIndexOf(':');
+
+        if (colon > 0 && IPAddress.TryParse(target[..colon], out var address))
+        {
+            return LanHost.IsTrustedAddress(address.ToString());
+        }
+
+        return IPAddress.TryParse(target, out var plain)
+               && LanHost.IsTrustedAddress(plain.ToString());
+    }
+
     private static bool IsSuppressed(
         IdsAlert alert,
         IReadOnlyList<IdsSuppression> suppressions,
@@ -925,6 +954,7 @@ internal static class IdsHost
     private static IdsStatusDto BuildStatusLocked()
     {
         var ioc = ThreatFoxIocStore.Snapshot();
+        var visible = _alerts.Where(alert => !IsTrustedAlert(alert)).ToList();
 
         return new IdsStatusDto
         {
@@ -934,8 +964,8 @@ internal static class IdsHost
             FlowCount = _analyzer.FlowCount,
             EventsSeen = _analyzer.EventsSeen,
             EventsLost = _analyzer.EventsLost + TrafficHost.FlowParseFailures,
-            AlertsNew = _alerts.Count(alert => AlertStatus(alert.Id) == "new"),
-            AlertsTotal = _alerts.Count,
+            AlertsNew = visible.Count(alert => AlertStatus(alert.Id) == "new"),
+            AlertsTotal = visible.Count,
             LastAlertUtc = _lastAlertUtc,
             SuppressionCount = _state.Suppressions.Count,
             IocEnabled = _state.Settings.IocRule,

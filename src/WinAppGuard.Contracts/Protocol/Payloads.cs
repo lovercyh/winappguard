@@ -362,6 +362,8 @@ public sealed class QueryView : ResponsePayload
 
     public List<WinAppGuard.Contracts.LanDeviceDto>? LanDevices { get; set; }
 
+    public List<WinAppGuard.Contracts.LanTrustedDeviceDto>? LanTrustedDevices { get; set; }
+
     public WinAppGuard.Contracts.LanSettingsDto? LanSettings { get; set; }
 
     public WinAppGuard.Contracts.LanStatusDto? LanStatus { get; set; }

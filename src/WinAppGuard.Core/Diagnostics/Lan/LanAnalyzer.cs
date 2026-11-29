@@ -26,6 +26,7 @@ public sealed class LanAnalyzer
     private readonly List<LanEvent> _events = new();
     private readonly Dictionary<string, DateTime> _cooldown = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IpState> _ips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _ipToMac = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MacState> _macs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DateTime>> _gratuitous = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, DateTime>> _serversByAdapter =
@@ -69,6 +70,7 @@ public sealed class LanAnalyzer
 
         lock (_gate)
         {
+            _ipToMac[frame.SenderIp] = frame.SenderMac;
             ObserveArpLocked(frame, now);
             UpdateBaselineReadyLocked(now);
         }
@@ -83,6 +85,11 @@ public sealed class LanAnalyzer
 
         lock (_gate)
         {
+            if (!string.IsNullOrWhiteSpace(message.SourceMac))
+            {
+                _ipToMac[message.ServerIp] = message.SourceMac;
+            }
+
             ObserveDhcpLocked(message, now);
             UpdateBaselineReadyLocked(now);
         }
@@ -273,6 +280,76 @@ public sealed class LanAnalyzer
 
             StateChanged?.Invoke();
             return true;
+        }
+    }
+
+    public bool Untrust(string kind, string value)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(kind, "gateway", StringComparison.OrdinalIgnoreCase))
+            {
+                var gateway = _state.Gateways.FirstOrDefault(item =>
+                    string.Equals(item.Ip, value, StringComparison.OrdinalIgnoreCase));
+
+                if (gateway is null)
+                {
+                    return false;
+                }
+
+                gateway.Trusted = false;
+            }
+            else if (string.Equals(kind, "dhcp", StringComparison.OrdinalIgnoreCase))
+            {
+                var server = _state.DhcpServers.FirstOrDefault(item =>
+                    string.Equals(item.ServerIp, value, StringComparison.OrdinalIgnoreCase));
+
+                if (server is null)
+                {
+                    return false;
+                }
+
+                server.Trusted = false;
+            }
+            else if (string.Equals(kind, "device", StringComparison.OrdinalIgnoreCase))
+            {
+                var removed = _state.TrustedDevices.RemoveAll(
+                    item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase));
+
+                if (removed == 0)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                return false;
+            }
+
+            StateChanged?.Invoke();
+            return true;
+        }
+    }
+
+    /// <summary>6.0.4：这个地址是否属于已信任的局域网设备。</summary>
+    public bool IsTrustedAddress(string? address)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_ipToMac.TryGetValue(address, out var mac)
+                && _state.TrustedDevices.Contains(mac, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return _state.Devices.Any(device =>
+                string.Equals(device.Ip, address, StringComparison.OrdinalIgnoreCase)
+                && _state.TrustedDevices.Contains(device.Mac, StringComparer.OrdinalIgnoreCase));
         }
     }
 

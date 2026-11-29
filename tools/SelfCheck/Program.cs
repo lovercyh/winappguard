@@ -2205,7 +2205,7 @@ internal static class Program
                 Adapter = "以太网",
                 FirstSeenUtc = now.ToUniversalTime().AddDays(-2),
                 LastSeenUtc = now.ToUniversalTime(),
-                Trusted = false,
+                Trusted = true,
             },
             new()
             {
@@ -2230,6 +2230,18 @@ internal static class Program
                 FirstSeenUtc = now.ToUniversalTime().AddMinutes(-6),
                 LastSeenUtc = now.ToUniversalTime(),
                 Trusted = false,
+            },
+        });
+
+        TrySetField(form, "_lanTrustedDevices", new List<LanTrustedDeviceDto>
+        {
+            new()
+            {
+                Mac = "e0:8f:4c:4c:12:6f",
+                Ip = "192.168.10.5",
+                Name = "DESKTOP-7Q2",
+                Vendor = "Intel Corporate",
+                LastSeenUtc = now.ToUniversalTime(),
             },
         });
 

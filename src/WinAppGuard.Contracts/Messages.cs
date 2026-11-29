@@ -677,6 +677,20 @@ public sealed class LanBlockDto
     public string? EventId { get; set; }
 }
 
+/// <summary>6.0.4: a trusted LAN device.</summary>
+public sealed class LanTrustedDeviceDto
+{
+    public string Mac { get; set; } = string.Empty;
+
+    public string Ip { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Vendor { get; set; } = string.Empty;
+
+    public DateTime? LastSeenUtc { get; set; }
+}
+
 /// <summary>6.0.4: a device discovered by a LAN scan.</summary>
 public sealed class LanDeviceDto
 {

@@ -35,30 +35,47 @@ public static class LanDeviceScanner
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
     {
+        var targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hosts = new System.Collections.Concurrent.ConcurrentBag<(string Mac, string Ip, string Adapter)>();
 
         foreach (var adapter in adapters)
         {
-            var addresses = EnumerateHosts(adapter.Address, adapter.Mask).ToList();
+            foreach (var ip in EnumerateHosts(adapter.Address, adapter.Mask))
+            {
+                targets[ip.ToString()] = adapter.Name;
+            }
+        }
 
-            await Parallel.ForEachAsync(
-                addresses,
-                new ParallelOptions
+        // SendARP 在部分 Windows / Wi-Fi 驱动上会返回 ERROR_BAD_NET_NAME；
+        // 这里用 ping 触发 ARP 解析，再读系统 ARP 表，兼容性更好。
+        await Parallel.ForEachAsync(
+            targets.Keys,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = 32,
+                CancellationToken = cancellationToken,
+            },
+            async (ip, _) =>
+            {
+                try
                 {
-                    MaxDegreeOfParallelism = 32,
-                    CancellationToken = cancellationToken,
-                },
-                (ip, _) =>
+                    using var ping = new System.Net.NetworkInformation.Ping();
+                    await ping.SendPingAsync(ip, 250);
+                }
+                catch (Exception)
                 {
-                    var mac = TryArp(ip);
+                    // 目标不回 ICMP 也没关系，ARP 表里可能已经有它。
+                }
+            });
 
-                    if (mac is not null)
-                    {
-                        hosts.Add((mac, ip.ToString(), adapter.Name));
-                    }
+        foreach (var entry in ReadArpTable())
+        {
+            if (!targets.TryGetValue(entry.Key, out var adapterName))
+            {
+                continue;
+            }
 
-                    return ValueTask.CompletedTask;
-                });
+            hosts.Add((entry.Value, entry.Key, adapterName));
         }
 
         if (hosts.IsEmpty)
@@ -137,26 +154,80 @@ public static class LanDeviceScanner
             (byte)value,
         });
 
-    private static string? TryArp(IPAddress address)
+    private static Dictionary<string, string> ReadArpTable()
     {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var size = 0;
+        var status = GetIpNetTable(IntPtr.Zero, ref size, false);
+
+        if (status != 122 || size <= 0)
+        {
+            return result;
+        }
+
+        var buffer = Marshal.AllocHGlobal(size);
+
         try
         {
-            var mac = new byte[6];
-            var length = (uint)mac.Length;
-            var result = SendARP(ToUInt(address), 0, mac, ref length);
-
-            if (result != 0 || length < 6)
+            if (GetIpNetTable(buffer, ref size, false) != 0)
             {
-                return null;
+                return result;
             }
 
-            return string.Join(":", mac.Select(value => value.ToString("x2")));
+            var count = Marshal.ReadInt32(buffer);
+            var rowPointer = IntPtr.Add(buffer, 4);
+
+            for (var i = 0; i < count; i++, rowPointer = IntPtr.Add(rowPointer, 24))
+            {
+                var row = Marshal.PtrToStructure<MibIpNetRow>(rowPointer);
+
+                if (row.PhysAddrLen != 6 || row.PhysAddr is null)
+                {
+                    continue;
+                }
+
+                var mac = string.Join(":", row.PhysAddr.Take(6).Select(value => value.ToString("x2")));
+
+                if (mac is "00:00:00:00:00:00" or "ff:ff:ff:ff:ff:ff")
+                {
+                    continue;
+                }
+
+                var bytes = BitConverter.GetBytes(row.Address);
+                var ip = new IPAddress(bytes).ToString();
+                result[ip] = mac;
+            }
         }
         catch (Exception)
         {
-            return null;
+            // ARP 表读失败按空表处理。
         }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+
+        return result;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MibIpNetRow
+    {
+        public uint Index;
+
+        public uint PhysAddrLen;
+
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]
+        public byte[] PhysAddr;
+
+        public uint Address;
+
+        public uint Type;
+    }
+
+    [DllImport("iphlpapi.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int GetIpNetTable(IntPtr table, ref int size, bool order);
 
     private static async Task<string> ResolveNameAsync(
         string ip,
@@ -518,8 +589,4 @@ public static class LanDeviceScanner
             return null;
         }
     }
-
-    [DllImport("iphlpapi.dll", ExactSpelling = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int SendARP(uint destIp, uint srcIp, byte[] macAddr, ref uint physAddrLen);
 }

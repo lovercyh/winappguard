@@ -1366,7 +1366,8 @@ public partial class MainForm : Form
 
         GatewayResult result;
 
-        if (Gateway.IsRunningAsAdmin)
+        if (Gateway.IsRunningAsAdmin
+            || !command.StartsWith("write.", StringComparison.OrdinalIgnoreCase))
         {
             result = await Gateway.TryRequestAsync(
                 request, TimeSpan.FromSeconds(5), _uiCancellation.Token);

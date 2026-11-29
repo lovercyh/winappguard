@@ -176,32 +176,27 @@ internal static class SuricataHost
         }
     }
 
-    internal static int ThreatFoxThreshold(string profile) => profile switch
+    internal static IReadOnlyList<string> BuildThreatFoxDatasetRules(
+        string ipsPath,
+        string domainsPath)
     {
-        "full" => 0,
-        "standard" => 90,
-        _ => 100,
-    };
+        var ips = ipsPath.Replace('\\', '/');
+        var domains = domainsPath.Replace('\\', '/');
 
-    private static int RuleConfidence(string line)
-    {
-        const string marker = "confidence_level ";
-        var index = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-
-        if (index < 0)
+        return new[]
         {
-            return 0;
-        }
+            "alert ip $HOME_NET any -> any any (msg:\"ThreatFox IOC IP hit\"; " +
+            $"ip.dst; dataset:isset,threatfox_ips,type ipv4,load {ips}; " +
+            "classtype:trojan-activity; sid:9300001; rev:1; metadata: source threatfox;)",
 
-        index += marker.Length;
-        var end = index;
+            "alert dns $HOME_NET any -> any any (msg:\"ThreatFox IOC domain hit (DNS)\"; " +
+            $"dns.query; dataset:isset,threatfox_domains,type string,load {domains}; " +
+            "classtype:trojan-activity; sid:9300002; rev:1; metadata: source threatfox;)",
 
-        while (end < line.Length && char.IsAsciiDigit(line[end]))
-        {
-            end++;
-        }
-
-        return int.TryParse(line.AsSpan(index, end - index), out var value) ? value : 0;
+            "alert tls $HOME_NET any -> any any (msg:\"ThreatFox IOC domain hit (SNI)\"; " +
+            $"tls.sni; dataset:isset,threatfox_domains,type string,load {domains}; " +
+            "classtype:trojan-activity; sid:9300003; rev:1; metadata: source threatfox;)",
+        };
     }
 
     private static IReadOnlyList<string> NormalizeCategories(
@@ -636,7 +631,7 @@ internal static class SuricataHost
                     }
                 }
 
-                AppendThreatFoxRules(writer, ThreatFoxThreshold(ruleProfile));
+                AppendThreatFoxDatasetRules(writer);
             }
 
             var backup = rulesFile + ".bak";
@@ -675,50 +670,22 @@ internal static class SuricataHost
         }
     }
 
-    private static IEnumerable<string> EnumerateThreatFoxRules(string path, int minConfidence)
+    private static void AppendThreatFoxDatasetRules(StreamWriter writer)
     {
-        foreach (var line in File.ReadLines(path, Encoding.UTF8))
+        var ips = ServicePaths.ThreatFoxIpsFile;
+        var domains = ServicePaths.ThreatFoxDomainsFile;
+
+        if (!File.Exists(ips) || !File.Exists(domains))
         {
-            if (!line.StartsWith("alert ", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (RuleConfidence(line) < minConfidence)
-            {
-                continue;
-            }
-
-            yield return line;
-        }
-    }
-
-    internal static int CountThreatFoxRules(string path, int minConfidence)
-        => EnumerateThreatFoxRules(path, minConfidence).Count();
-
-    private static void AppendThreatFoxRules(StreamWriter writer, int minConfidence)
-    {
-        var path = ServicePaths.ThreatFoxRulesFile;
-
-        if (!File.Exists(path))
-        {
-            writer.WriteLine("# ThreatFox rules not installed; IOC matching still runs in-process.");
+            writer.WriteLine("# ThreatFox datasets not installed; IOC matching still runs in-process.");
             return;
         }
 
-        writer.WriteLine($"# ThreatFox rules (confidence >= {minConfidence})");
+        writer.WriteLine("# ThreatFox IOC datasets (ipv4 + domains)");
 
-        var appended = 0;
-
-        foreach (var line in EnumerateThreatFoxRules(path, minConfidence))
+        foreach (var line in BuildThreatFoxDatasetRules(ips, domains))
         {
             writer.WriteLine(line);
-            appended++;
-        }
-
-        if (appended == 0)
-        {
-            writer.WriteLine("# No ThreatFox rules matched the confidence threshold.");
         }
     }
 

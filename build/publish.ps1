@@ -139,20 +139,25 @@ Copy-Item (Join-Path $etDir 'gpl-2.0.txt') (Join-Path $payloadDir 'ET-GPL-2.0.tx
 Copy-Item (Join-Path $etDir 'classification.config') (Join-Path $payloadDir 'ET-classification.config')
 Copy-Item (Join-Path $etDir 'gpl-2.0.txt') (Join-Path $payloadDir 'GPL-2.0.txt')
 
-# ---- 6.0：ThreatFox 快照（本地 IOC 库 + 可选 Suricata 规则）----
+# ---- 6.2：ThreatFox 数据集（本地 IOC 库 + Suricata dataset）----
 $threatFoxDir = Join-Path $root 'threatfox'
 $threatFoxCsv = Join-Path $threatFoxDir 'full.csv'
-$threatFoxRules = Join-Path $threatFoxDir 'threatfox_suricata.rules'
+$threatFoxDatasetDir = Join-Path $root 'third_party\threatfox'
+$threatFoxIps = Join-Path $threatFoxDatasetDir 'threatfox-ips.txt'
+$threatFoxDomains = Join-Path $threatFoxDatasetDir 'threatfox-domains.b64'
+$threatFoxDatasets = Join-Path $threatFoxDatasetDir 'datasets.json'
 $threatFoxNotice = Join-Path $threatFoxDir 'NOTICE.txt'
 
-foreach ($required in @($threatFoxCsv, $threatFoxRules, $threatFoxNotice)) {
+foreach ($required in @($threatFoxCsv, $threatFoxNotice, $threatFoxIps, $threatFoxDomains, $threatFoxDatasets)) {
     if (-not (Test-Path $required)) {
         throw "6.0 缺少 ThreatFox 数据：$required"
     }
 }
 
 Copy-Item $threatFoxCsv (Join-Path $payloadDir 'threatfox-full.csv')
-Copy-Item $threatFoxRules (Join-Path $payloadDir 'threatfox.rules')
+Copy-Item $threatFoxIps (Join-Path $payloadDir 'threatfox-ips.txt')
+Copy-Item $threatFoxDomains (Join-Path $payloadDir 'threatfox-domains.b64')
+Copy-Item $threatFoxDatasets (Join-Path $payloadDir 'threatfox-datasets.json')
 Copy-Item $threatFoxNotice (Join-Path $payloadDir 'THREATFOX-NOTICE.txt')
 
 # ---- 6.0.4: OUI vendor database (offline) ----

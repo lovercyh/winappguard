@@ -2115,7 +2115,22 @@ internal static class Program
 
             Directory.CreateDirectory(ServicePaths.ThreatFoxDirectory);
             CopyIfDifferent(payload.ThreatFoxCsv, ServicePaths.ThreatFoxCsvFile);
-            CopyIfDifferent(payload.ThreatFoxRules, ServicePaths.ThreatFoxRulesFile);
+            CopyIfDifferent(payload.ThreatFoxIps, ServicePaths.ThreatFoxIpsFile);
+            CopyIfDifferent(payload.ThreatFoxDomains, ServicePaths.ThreatFoxDomainsFile);
+            CopyIfDifferent(payload.ThreatFoxDatasets, Path.Combine(ServicePaths.ThreatFoxDirectory, "datasets.json"));
+
+            // 6.2：旧的 8 万条 ThreatFox 规则已改为 dataset，删除旧文件释放空间。
+            if (File.Exists(ServicePaths.ThreatFoxRulesFile))
+            {
+                try
+                {
+                    File.Delete(ServicePaths.ThreatFoxRulesFile);
+                }
+                catch (Exception)
+                {
+                    // 删不掉不影响新数据集。
+                }
+            }
             CopyIfDifferent(
                 payload.ThreatFoxNotice,
                 Path.Combine(ServicePaths.ThreatFoxDirectory, "THREATFOX-NOTICE.txt"));
@@ -2585,8 +2600,14 @@ internal static class Program
         internal string ThreatFoxCsv => Path.Combine(
             DirectoryPath, EmbeddedPayload.ThreatFoxCsvName);
 
-        internal string ThreatFoxRules => Path.Combine(
-            DirectoryPath, EmbeddedPayload.ThreatFoxRulesName);
+        internal string ThreatFoxIps => Path.Combine(
+            DirectoryPath, EmbeddedPayload.ThreatFoxIpsName);
+
+        internal string ThreatFoxDomains => Path.Combine(
+            DirectoryPath, EmbeddedPayload.ThreatFoxDomainsName);
+
+        internal string ThreatFoxDatasets => Path.Combine(
+            DirectoryPath, EmbeddedPayload.ThreatFoxDatasetsName);
 
         internal string ThreatFoxNotice => Path.Combine(
             DirectoryPath, EmbeddedPayload.ThreatFoxNoticeName);

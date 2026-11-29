@@ -93,6 +93,12 @@ public static class ServicePaths
     /// <summary>6.0：ThreatFox Suricata 规则快照。</summary>
     public static string ThreatFoxRulesFile => Path.Combine(ThreatFoxDirectory, "threatfox.rules");
 
+    /// <summary>6.2：ThreatFox IPv4 数据集（Suricata dataset）。</summary>
+    public static string ThreatFoxIpsFile => Path.Combine(ThreatFoxDirectory, "threatfox-ips.txt");
+
+    /// <summary>6.2：ThreatFox 域名数据集（base64，每行一个）。</summary>
+    public static string ThreatFoxDomainsFile => Path.Combine(ThreatFoxDirectory, "threatfox-domains.b64");
+
     /// <summary>Suricata 配置、规则、eve.json 的落盘目录。</summary>
     public static string SuricataDirectory => Path.Combine(NetworkDetectionDirectory, "suricata");
 

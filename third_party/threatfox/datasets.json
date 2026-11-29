@@ -1,0 +1,7 @@
+{
+    "source":  "threatfox/full.csv",
+    "minConfidence":  50,
+    "ips":  31538,
+    "domains":  35618,
+    "generatedUtc":  "2026-11-29 10:45:54"
+}

@@ -1,43 +1,76 @@
+using System.Text;
+using System.Text.Json;
 using WinAppGuard.Service;
 
 namespace WinAppGuard.Architecture.Tests;
 
-/// <summary>6.0：三个规则档位都附加 ThreatFox 规则，档位决定置信度门槛。</summary>
-public sealed class ThreatFoxRuleProfileTests
+/// <summary>6.2：ThreatFox 规则改为 Suricata dataset，不再逐条加载规则。</summary>
+public sealed class ThreatFoxDatasetTests
 {
-    [Theory]
-    [InlineData("curated", 100)]
-    [InlineData("standard", 90)]
-    [InlineData("full", 0)]
-    public void ThresholdFollowsProfile(string profile, int expected)
-        => Assert.Equal(expected, SuricataHost.ThreatFoxThreshold(profile));
-
     [Fact]
-    public void BundledRulesMatchDocumentedCounts()
+    public void BundledDatasetsMatchManifest()
     {
-        var path = FindRepoFile(Path.Combine("threatfox", "threatfox_suricata.rules"));
+        var root = FindRepoRoot();
 
-        if (path is null)
+        if (root is null)
         {
             return;
         }
 
-        Assert.Equal(80_412, SuricataHost.CountThreatFoxRules(path, 0));
-        Assert.Equal(42_273, SuricataHost.CountThreatFoxRules(path, 90));
-        Assert.Equal(35_843, SuricataHost.CountThreatFoxRules(path, 100));
+        var directory = Path.Combine(root, "third_party", "threatfox");
+        var manifestPath = Path.Combine(directory, "datasets.json");
+
+        if (!File.Exists(manifestPath))
+        {
+            return;
+        }
+
+        using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        var ips = document.RootElement.GetProperty("ips").GetInt32();
+        var domains = document.RootElement.GetProperty("domains").GetInt32();
+
+        var ipsPath = Path.Combine(directory, "threatfox-ips.txt");
+        var domainsPath = Path.Combine(directory, "threatfox-domains.b64");
+
+        Assert.True(File.Exists(ipsPath));
+        Assert.True(File.Exists(domainsPath));
+
+        Assert.Equal(ips, File.ReadLines(ipsPath).Count(line => line.Length > 0));
+        Assert.Equal(domains, File.ReadLines(domainsPath).Count(line => line.Length > 0));
+
+        foreach (var line in File.ReadLines(domainsPath).Take(50))
+        {
+            var decoded = Encoding.ASCII.GetString(Convert.FromBase64String(line));
+            Assert.False(string.IsNullOrWhiteSpace(decoded));
+            Assert.DoesNotContain("/", decoded);
+        }
     }
 
-    private static string? FindRepoFile(string relativePath)
+    [Fact]
+    public void DatasetRulesUseSupportedKeywords()
+    {
+        var rules = SuricataHost.BuildThreatFoxDatasetRules(
+            @"C:\ProgramData\WinAppGuard\threatfox\threatfox-ips.txt",
+            @"C:\ProgramData\WinAppGuard\threatfox\threatfox-domains.b64");
+
+        Assert.Equal(3, rules.Count);
+        Assert.Contains(rules, rule => rule.Contains("type ipv4", StringComparison.Ordinal)
+                                       && rule.Contains("ip.dst", StringComparison.Ordinal));
+        Assert.Contains(rules, rule => rule.Contains("dns.query", StringComparison.Ordinal)
+                                       && rule.Contains("type string", StringComparison.Ordinal));
+        Assert.Contains(rules, rule => rule.Contains("tls.sni", StringComparison.Ordinal));
+        Assert.All(rules, rule => Assert.Contains("load C:/ProgramData/", rule, StringComparison.Ordinal));
+    }
+
+    private static string? FindRepoRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
 
         for (var i = 0; i < 8 && directory is not null; i++)
         {
-            var candidate = Path.Combine(directory.FullName, relativePath);
-
-            if (File.Exists(candidate))
+            if (File.Exists(Path.Combine(directory.FullName, "third_party", "threatfox", "datasets.json")))
             {
-                return candidate;
+                return directory.FullName;
             }
 
             directory = directory.Parent;

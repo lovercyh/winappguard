@@ -58,6 +58,41 @@ public sealed class RuleDeletionPlannerTests
         Assert.Empty(selected);
     }
 
+    [Fact]
+    public void SelectsOnlyRulesInRequestedGroupAndAction()
+    {
+        var rules = new[]
+        {
+            Rule("block-1", FullPath("a.exe"), FirewallAction.Block),
+            Rule("block-2", FullPath("b.exe"), FirewallAction.Block),
+            Rule("allow-1", FullPath("a.exe"), FirewallAction.Allow),
+            Rule("block-other", FullPath("c.exe"), FirewallAction.Block),
+            Rule("block-empty", FullPath("d.exe"), FirewallAction.Block),
+        };
+
+        var groups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["block-1"] = "游戏",
+            ["block-2"] = "游戏",
+            ["allow-1"] = "游戏",
+            ["block-other"] = "办公",
+        };
+
+        string GroupOf(string name)
+            => groups.TryGetValue(name, out var group) ? group : string.Empty;
+
+        var selected = RuleDeletionPlanner.SelectRulesForGroup(
+            rules, FirewallAction.Block, GroupOf, " 游戏 ");
+
+        Assert.Equal(new[] { "block-1", "block-2" }, selected);
+
+        Assert.Empty(RuleDeletionPlanner.SelectRulesForGroup(
+            rules, FirewallAction.Block, GroupOf, string.Empty));
+
+        Assert.Empty(RuleDeletionPlanner.SelectRulesForGroup(
+            rules, FirewallAction.Block, GroupOf, "不存在"));
+    }
+
     private static FirewallRuleItem Rule(
         string name, string path, FirewallAction action) => new()
     {

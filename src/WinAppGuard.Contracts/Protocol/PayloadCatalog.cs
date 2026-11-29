@@ -1,7 +1,7 @@
 namespace WinAppGuard.Contracts.Protocol;
 
 /// <summary>
-/// 5.11：76 条命令 → 22 个请求载荷 / 9 个响应载荷的唯一映射。
+/// 5.11：全部命令 → 22 个请求载荷 / 9 个响应载荷的唯一映射。
 ///
 /// 这里只做类型映射；服务端按类型序列化，客户端按同一类型反序列化。
 /// </summary>
@@ -34,6 +34,9 @@ public static class PayloadCatalog
             => typeof(RuleDelete),
 
         ServiceProtocol.Commands.DeleteRulesForProgram
+            => typeof(RuleDeleteForProgram),
+
+        ServiceProtocol.Commands.DeleteRulesForGroup
             => typeof(RuleDeleteForProgram),
 
         ServiceProtocol.Commands.ClearBlocklist or ServiceProtocol.Commands.ClearWhitelist

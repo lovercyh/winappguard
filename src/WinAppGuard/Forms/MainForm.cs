@@ -2052,6 +2052,14 @@ public partial class MainForm : Form
 
         RebuildGroupCombo(_rulesGroupCombo, ref _blockGroupFilter, groups);
         RebuildGroupCombo(_whitelistGroupCombo, ref _allowGroupFilter, groups);
+        UpdateGroupDeleteButtons();
+    }
+
+    /// <summary>6.0：只有选中具体分组时才允许「删除本组规则」。</summary>
+    private void UpdateGroupDeleteButtons()
+    {
+        _rulesDeleteGroupButton.Enabled = !string.IsNullOrWhiteSpace(_blockGroupFilter);
+        _whitelistDeleteGroupButton.Enabled = !string.IsNullOrWhiteSpace(_allowGroupFilter);
     }
 
     /// <summary>
@@ -2121,6 +2129,7 @@ public partial class MainForm : Form
         };
 
         ApplyRulesFilter(CaptureRuleSelection());
+        UpdateGroupDeleteButtons();
     }
 
     private void OnAllowGroupFilterChanged(object? sender, EventArgs e)
@@ -2138,6 +2147,7 @@ public partial class MainForm : Form
         };
 
         ApplyWhitelistFilter(CaptureWhitelistSelection());
+        UpdateGroupDeleteButtons();
     }
 
     /// <summary>规则表格：路径和规则名经常显示不全，悬停给完整内容。</summary>
@@ -2603,6 +2613,123 @@ public partial class MainForm : Form
         LocalLog.Operation(LocalLog.Pick($"规则分组：{rule.Name} → {(group.Length == 0 ? "未分组" : group)}", $"Rule group: {rule.Name} -> {(group.Length == 0 ? "(none)" : group)}."));
 
         RefreshRulesFromFirewall();
+    }
+
+    // ------------------------------------------------------------------
+    // 6.0：按分组批量删除
+    // ------------------------------------------------------------------
+
+    private async void OnRulesDeleteGroupClick(object? sender, EventArgs e)
+        => await DeleteGroupRulesAsync(FirewallAction.Block);
+
+    private async void OnWhitelistDeleteGroupClick(object? sender, EventArgs e)
+        => await DeleteGroupRulesAsync(FirewallAction.Allow);
+
+    private async Task DeleteGroupRulesAsync(FirewallAction scope)
+    {
+        var isBlock = scope == FirewallAction.Block;
+        var group = isBlock ? _blockGroupFilter : _allowGroupFilter;
+
+        if (string.IsNullOrWhiteSpace(group))
+        {
+            return;
+        }
+
+        var pageName = isBlock ? "黑名单" : "白名单";
+        var pageNameEn = isBlock ? "blocklist" : "allowlist";
+
+        var rules = _appGuardRules
+            .Where(rule => rule.Action == scope)
+            .Where(rule => string.Equals(rule.Group, group, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (rules.Count == 0)
+        {
+            UiMessageBox.Show(
+                this,
+                $"分组「{group}」下没有{pageName}规则。",
+                AppConstants.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        var listed = rules
+            .Take(30)
+            .Select(rule => $"    {rule.ApplicationNameText}")
+            .ToList();
+
+        if (rules.Count > listed.Count)
+        {
+            listed.Add($"    … 还有 {rules.Count - listed.Count} 条");
+        }
+
+        var confirmed = ConfirmForm.Show(
+            owner: DialogOwner,
+            title: $"删除分组「{group}」",
+            question: $"确定要删除分组「{group}」下的全部 {rules.Count} 条{pageName}规则吗？",
+            details: new[]
+            {
+                new KeyValuePair<string, string>("分组", group),
+                new KeyValuePair<string, string>("规则数", $"{rules.Count} 条"),
+                new KeyValuePair<string, string>("影响", isBlock
+                    ? "这些程序会立刻恢复联网"
+                    : _strictModeEnabled
+                        ? "严格模式正在生效：这些程序会立刻上不了网"
+                        : "严格模式没有开启：暂时不影响联网"),
+            },
+            warnings: new[]
+            {
+                "将要删除的规则：",
+                string.Join(Environment.NewLine, listed),
+                "只删除本工具创建的这一组规则；另一个列表和其它软件/系统的规则不受影响。",
+            },
+            confirmText: "删除");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            var response = await CallServiceAsync<WriteResult>(
+                ServiceProtocol.Commands.DeleteRulesForGroup,
+                new ServiceRequest
+                {
+                    Value = group,
+                    Action = isBlock ? "block" : "allow",
+                },
+                $"删除分组「{group}」");
+
+            if (response is null)
+            {
+                return;
+            }
+
+            LocalLog.Operation(LocalLog.Pick(
+                $"删除分组「{group}」：{response.Affected} 条{pageName}规则",
+                $"Delete group \"{group}\": {response.Affected} {pageNameEn} rules."));
+
+            if (response.Affected >= rules.Count)
+            {
+                if (isBlock)
+                {
+                    _blockGroupFilter = null;
+                }
+                else
+                {
+                    _allowGroupFilter = null;
+                }
+            }
+
+            AfterRulesChanged();
+            ShowServiceWarning(response);
+        }
+        catch (Exception ex)
+        {
+            ShowError($"删除分组「{group}」失败", ex, $"Failed to delete group \"{group}\"");
+        }
     }
 
     /// <summary>导出全部规则（黑名单 + 白名单 + 封禁 IP），含分组。</summary>

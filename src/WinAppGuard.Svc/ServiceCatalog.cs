@@ -77,6 +77,7 @@ internal static class ServiceCatalog
                      ServiceProtocol.Commands.AddIpRule,
                      ServiceProtocol.Commands.DeleteRule,
                      ServiceProtocol.Commands.DeleteRulesForProgram,
+                     ServiceProtocol.Commands.DeleteRulesForGroup,
                      ServiceProtocol.Commands.ClearBlocklist,
                      ServiceProtocol.Commands.ClearWhitelist,
                      ServiceProtocol.Commands.ClearAllRules,

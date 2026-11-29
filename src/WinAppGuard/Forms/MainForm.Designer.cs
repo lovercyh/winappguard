@@ -70,6 +70,7 @@ partial class MainForm
     private Button _rulesAddFolderButton = null!;
     private ComboBox _rulesGroupCombo = null!;
     private Button _rulesGroupButton = null!;
+    private Button _rulesDeleteGroupButton = null!;
     private Button _rulesExportButton = null!;
     private Button _rulesImportButton = null!;
     private Button _rulesDeleteAllButton = null!;
@@ -88,6 +89,7 @@ partial class MainForm
     private TextBox _whitelistSearchBox = null!;
     private ComboBox _whitelistGroupCombo = null!;
     private Button _whitelistGroupButton = null!;
+    private Button _whitelistDeleteGroupButton = null!;
     private Button _whitelistExportButton = null!;
     private Button _whitelistImportButton = null!;
     private Button _whitelistRemoveButton = null!;
@@ -234,6 +236,7 @@ partial class MainForm
         _rulesAddFolderButton = new Button();
         _rulesGroupCombo = new ComboBox();
         _rulesGroupButton = new Button();
+        _rulesDeleteGroupButton = new Button();
         _rulesExportButton = new Button();
         _rulesImportButton = new Button();
         _rulesDeleteAllButton = new Button();
@@ -247,6 +250,7 @@ partial class MainForm
         _whitelistSearchBox = new TextBox();
         _whitelistGroupCombo = new ComboBox();
         _whitelistGroupButton = new Button();
+        _whitelistDeleteGroupButton = new Button();
         _whitelistExportButton = new Button();
         _whitelistImportButton = new Button();
         _whitelistRemoveButton = new Button();
@@ -703,6 +707,7 @@ partial class MainForm
         _rulesToolPanel.Controls.Add(_rulesDeleteButton);
         _rulesToolPanel.Controls.Add(_rulesAddButton);
         _rulesToolPanel.Controls.Add(_rulesGroupButton);
+        _rulesToolPanel.Controls.Add(_rulesDeleteGroupButton);
         _rulesToolPanel.Controls.Add(_rulesExportButton);
         _rulesToolPanel.Controls.Add(_rulesImportButton);
         _rulesToolPanel.Controls.Add(_rulesDeleteAllButton);
@@ -752,6 +757,18 @@ partial class MainForm
         _rulesAddFolderButton.Text = "添加文件夹…";
         _rulesAddFolderButton.UseVisualStyleBackColor = true;
         _rulesAddFolderButton.Click += OnRulesAddFolderButtonClick;
+
+        // 6.0：按分组批量删除。只有在下拉框选中具体分组时才可用，
+        // 「全部分组 / 未分组」不允许，避免一键误删。
+        _rulesDeleteGroupButton.Enabled = false;
+        _rulesDeleteGroupButton.ForeColor = Color.FromArgb(180, 30, 30);
+        _rulesDeleteGroupButton.Location = new Point(168, 76);
+        _rulesDeleteGroupButton.Name = "_rulesDeleteGroupButton";
+        _rulesDeleteGroupButton.Size = new Size(160, 28);
+        _rulesDeleteGroupButton.TabIndex = 13;
+        _rulesDeleteGroupButton.Text = "删除本组规则…";
+        _rulesDeleteGroupButton.UseVisualStyleBackColor = true;
+        _rulesDeleteGroupButton.Click += OnRulesDeleteGroupClick;
 
         _rulesGroupButton.Enabled = false;
         _rulesGroupButton.Location = new Point(316, 42);
@@ -875,6 +892,7 @@ partial class MainForm
         _whitelistToolPanel.Controls.Add(_whitelistRemoveButton);
         _whitelistToolPanel.Controls.Add(_whitelistAddButton);
         _whitelistToolPanel.Controls.Add(_whitelistGroupButton);
+        _whitelistToolPanel.Controls.Add(_whitelistDeleteGroupButton);
         _whitelistToolPanel.Controls.Add(_whitelistExportButton);
         _whitelistToolPanel.Controls.Add(_whitelistImportButton);
         _whitelistToolPanel.Controls.Add(_whitelistHintLabel);
@@ -962,6 +980,16 @@ partial class MainForm
         _whitelistAddFolderButton.Text = "添加文件夹…";
         _whitelistAddFolderButton.UseVisualStyleBackColor = true;
         _whitelistAddFolderButton.Click += OnWhitelistAddFolderButtonClick;
+
+        _whitelistDeleteGroupButton.Enabled = false;
+        _whitelistDeleteGroupButton.ForeColor = Color.FromArgb(180, 30, 30);
+        _whitelistDeleteGroupButton.Location = new Point(168, 76);
+        _whitelistDeleteGroupButton.Name = "_whitelistDeleteGroupButton";
+        _whitelistDeleteGroupButton.Size = new Size(160, 28);
+        _whitelistDeleteGroupButton.TabIndex = 11;
+        _whitelistDeleteGroupButton.Text = "删除本组规则…";
+        _whitelistDeleteGroupButton.UseVisualStyleBackColor = true;
+        _whitelistDeleteGroupButton.Click += OnWhitelistDeleteGroupClick;
 
         _whitelistHintLabel.AutoSize = true;
         _whitelistHintLabel.ForeColor = SystemColors.GrayText;

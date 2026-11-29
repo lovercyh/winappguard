@@ -107,6 +107,7 @@ internal sealed class RuleHandlers
                 ServiceProtocol.Commands.AddIpRule => AddIp(request),
                 ServiceProtocol.Commands.DeleteRule => Delete(request),
                 ServiceProtocol.Commands.DeleteRulesForProgram => DeleteForProgram(request),
+                ServiceProtocol.Commands.DeleteRulesForGroup => DeleteForGroup(request),
                 ServiceProtocol.Commands.ClearBlocklist => Clear(request, FirewallAction.Block),
                 ServiceProtocol.Commands.ClearWhitelist => Clear(request, FirewallAction.Allow),
                 ServiceProtocol.Commands.ClearAllRules => ClearAll(request),
@@ -931,6 +932,70 @@ internal sealed class RuleHandlers
         ServiceLog.Operation(
             "WAG-RULE-004",
             $"Rule unblock by program: {path} ({action.Value}, {deleted} rules deleted).");
+
+        var result = new WriteResult { Ok = true, Affected = deleted };
+        ApplyStrictWarning(result, strictResult);
+        return result;
+    }
+
+    private WriteResult DeleteForGroup(ServiceRequest request)
+    {
+        var group = request.Value?.Trim() ?? string.Empty;
+
+        if (group.Length == 0)
+        {
+            return Fail(request, "没有提供分组名。");
+        }
+
+        var action = string.IsNullOrWhiteSpace(request.Action)
+                     || string.Equals(request.Action, "block", StringComparison.OrdinalIgnoreCase)
+            ? FirewallAction.Block
+            : string.Equals(request.Action, "allow", StringComparison.OrdinalIgnoreCase)
+                ? FirewallAction.Allow
+                : (FirewallAction?)null;
+
+        if (action is null)
+        {
+            return Fail(request, "动作只能是 block 或 allow。");
+        }
+
+        var names = RuleDeletionPlanner.SelectRulesForGroup(
+            RuleEngine.GetRules(), action.Value, _groups.GetGroup, group);
+
+        if (names.Count == 0)
+        {
+            return Fail(request, $"分组「{group}」下没有规则。");
+        }
+
+        var deleted = 0;
+
+        foreach (var name in names)
+        {
+            if (RuleEngine.DeleteRule(name))
+            {
+                deleted++;
+            }
+        }
+
+        if (deleted == 0)
+        {
+            return Fail(request, "规则删除失败。");
+        }
+
+        _groups.Prune(RuleEngine.GetRules().Select(rule => rule.Name));
+        _groups.Save();
+        SaveSnapshotNow();
+
+        StrictModeChangeResult? strictResult = null;
+
+        if (action.Value == FirewallAction.Allow)
+        {
+            strictResult = StrictModeHost.RefreshIfEnabled();
+        }
+
+        ServiceLog.Operation(
+            "WAG-RULE-014",
+            $"Rule group deleted: {group} ({action.Value}, {deleted} rules deleted).");
 
         var result = new WriteResult { Ok = true, Affected = deleted };
         ApplyStrictWarning(result, strictResult);

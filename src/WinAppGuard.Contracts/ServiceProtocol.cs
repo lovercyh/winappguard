@@ -68,6 +68,9 @@ public static class ServiceProtocol
         public const string AddIpRule = "write.rules.addIp";
         public const string DeleteRule = "write.rules.delete";
         public const string DeleteRulesForProgram = "write.rules.deleteForProgram";
+
+        /// <summary>6.0：删除某个分组下的全部规则（黑名单或白名单）。</summary>
+        public const string DeleteRulesForGroup = "write.rules.deleteForGroup";
         public const string ClearBlocklist = "write.rules.clearBlocklist";
         public const string ClearWhitelist = "write.rules.clearWhitelist";
 

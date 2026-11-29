@@ -33,6 +33,35 @@ internal static class RuleDeletionPlanner
             .ToList();
     }
 
+    /// <summary>
+    /// 6.0：选出某个分组下的规则。
+    /// 分组只是视图，规则名 → 分组的映射由 <c>RuleGroupStore</c> 提供，
+    /// 这里通过委托注入，方便单测。
+    /// </summary>
+    internal static List<string> SelectRulesForGroup(
+        IEnumerable<FirewallRuleItem> rules,
+        FirewallAction action,
+        Func<string, string> groupOf,
+        string group)
+    {
+        var target = (group ?? string.Empty).Trim();
+
+        if (target.Length == 0)
+        {
+            return new List<string>();
+        }
+
+        return rules
+            .Where(rule => rule.Action == action)
+            .Where(rule => string.Equals(
+                groupOf(rule.Name)?.Trim() ?? string.Empty,
+                target,
+                StringComparison.OrdinalIgnoreCase))
+            .Select(rule => rule.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private static string? TryNormalize(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))

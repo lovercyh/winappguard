@@ -532,7 +532,7 @@ public static class LanDeviceScanner
 
                 if (!string.IsNullOrWhiteSpace(location))
                 {
-                    var friendly = await TryFetchFriendlyNameAsync(location!, timeout, token);
+                    var friendly = await TryFetchFriendlyNameAsync(location!, ip, timeout, token);
 
                     if (!string.IsNullOrWhiteSpace(friendly))
                     {
@@ -566,13 +566,24 @@ public static class LanDeviceScanner
 
     private static async Task<string?> TryFetchFriendlyNameAsync(
         string location,
+        string responderIp,
         TimeSpan timeout,
         CancellationToken token)
     {
         try
         {
+            // 只允许访问响应方自己的地址，避免恶意 SSDP 响应把请求引到公网。
+            if (!Uri.TryCreate(location, UriKind.Absolute, out var uri)
+                || !string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase)
+                || !IPAddress.TryParse(uri.Host, out var host)
+                || !IPAddress.TryParse(responderIp, out var responder)
+                || !host.Equals(responder))
+            {
+                return null;
+            }
+
             using var http = new HttpClient { Timeout = timeout };
-            var xml = await http.GetStringAsync(location)
+            var xml = await http.GetStringAsync(uri)
                 .WaitAsync(timeout, token);
 
             var match = System.Text.RegularExpressions.Regex.Match(

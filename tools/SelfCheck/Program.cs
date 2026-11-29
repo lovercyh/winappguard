@@ -19693,14 +19693,23 @@ internal static class Program
             "System.Net.Sockets.AddressFamily",
             "System.Net.Sockets.SocketError",
             "System.Net.Sockets.SocketException",
+            "System.Net.WebUtility",
         };
 
         // 预期中的联网类型：IP 归属查询（Core/IpOwnershipLookup.cs）需要它们。
+        // 6.0.4：局域网设备扫描只用在本机 /24，不扫公网。
         var expectedNetworkTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "System.Net.Sockets.TcpClient",
             "System.Net.Sockets.NetworkStream",
             "System.Net.Sockets.Socket",
+            "System.Net.Sockets.UdpClient",
+            "System.Net.Sockets.UdpReceiveResult",
+            "System.Net.Http.HttpClient",
+            "System.Net.Dns",
+            "System.Net.IPHostEntry",
+            "System.Net.NetworkInformation.Ping",
+            "System.Net.NetworkInformation.PingReply",
         };
 
         // 4.0：只读本机网卡 / 地址 / 网关，**不会发起任何连接**。
@@ -19945,6 +19954,9 @@ internal static class Program
             ("System.IO.File", "Move", "写文件：设置文件先写 .tmp 再改名，避免半截文件"),
             ("System.IO.Directory", "CreateDirectory", "建目录：日志目录 + 设置目录"),
             ("System.Net.Sockets.TcpClient", "*", "唯一的联网动作：连 whois.cymru.com:43 查 IP 归属"),
+            ("System.Net.Sockets.UdpClient", "*", "局域网扫描：NetBIOS / mDNS / SSDP，仅本机 /24"),
+            ("System.Net.NetworkInformation.Ping", "*", "局域网扫描：触发 ARP 解析，仅本机 /24"),
+            ("System.Net.Http.HttpClient", "*", "局域网扫描：只读取应答方自己的 SSDP 描述"),
             ("Microsoft.Win32.Registry", "*", "读写注册表（预期：不应出现）"),
         };
 

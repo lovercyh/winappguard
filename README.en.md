@@ -11,7 +11,7 @@
 WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a program list, it shows the
 **TCP connections that are online right now** — start from “which program is online”, end at “blocked”.
 
-> **Current release: 6.0.5**
+> **Current release: 6.1.0**
 >
 > - **Trusted LAN device list**: the LAN devices page lists trusted devices and allows untrusting them; trusted devices no longer appear in Anti-network attack or IDS alerts.
 >

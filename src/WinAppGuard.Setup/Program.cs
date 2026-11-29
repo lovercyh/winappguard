@@ -1705,10 +1705,20 @@ internal static class Program
                 return;
             }
 
+            var explorerPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "explorer.exe");
+
+            if (!File.Exists(explorerPath))
+            {
+                explorerPath = "explorer.exe";
+            }
+
             var startInfo = new ProcessStartInfo
             {
-                FileName = Path.Combine(Environment.SystemDirectory, "explorer.exe"),
+                FileName = explorerPath,
                 Arguments = $"\"{uiPath}\"",
+                WorkingDirectory = InstallDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };

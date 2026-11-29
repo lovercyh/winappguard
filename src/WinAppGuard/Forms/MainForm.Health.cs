@@ -83,11 +83,9 @@ public sealed partial class MainForm
         {
             _etwHealthLabel.Text += "\n" + (Localizer.IsEnglish
                 ? $"ThreatFox IOC: {(ioc.Loaded ? $"{ioc.Count} entries" : "not loaded")} " +
-                  $"(>= {ioc.MinConfidence}%), matches={ioc.Matches}, " +
-                  $"data version {ioc.SourceUtc?.ToLocalTime():yyyy.MM} (bundled with releases)"
+                  $"(>= {ioc.MinConfidence}%), matches={ioc.Matches}"
                 : $"ThreatFox IOC：{(ioc.Loaded ? $"{ioc.Count} 条" : "未加载")}" +
-                  $"（≥ {ioc.MinConfidence}%），命中 {ioc.Matches} 次，" +
-                  $"数据版本 {ioc.SourceUtc?.ToLocalTime():yyyy.MM}（随版本更新）");
+                  $"（≥ {ioc.MinConfidence}%），命中 {ioc.Matches} 次");
         }
 
         var modules = status.Modules;

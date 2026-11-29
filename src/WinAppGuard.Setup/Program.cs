@@ -138,7 +138,7 @@ internal static class Program
         Console.WriteLine("WinAppGuard 安装工具 | WinAppGuard Setup");
         Console.WriteLine();
 
-        Console.WriteLine("  双击 WinAppGuardSetup.exe            安装（未装）或修复（已装），并创建桌面快捷方式");
+        Console.WriteLine("  双击 WinAppGuardSetup.exe            安装（未装）或修复（已装），并创建桌面快捷方式；完成后自动启动界面");
         Console.WriteLine("  双击 WinAppGuardUninstall.exe        完整卸载（服务 / 规则 / 快捷方式 / 记录 / 设置 / 目录）");
         Console.WriteLine();
         Console.WriteLine("  WinAppGuardSetup.exe --install     安装（先装 Npcap，再复制文件 + 创建服务 + 启动）");
@@ -161,7 +161,7 @@ internal static class Program
         Console.WriteLine("3.1 起只有安装时的提权账户（所有者）能使用界面/服务；其他账户会被拒绝。");
         Console.WriteLine();
 
-        Console.WriteLine("  Double-click WinAppGuardSetup.exe      install (if missing) or repair, and create a desktop shortcut");
+        Console.WriteLine("  Double-click WinAppGuardSetup.exe      install (if missing) or repair, create a desktop shortcut, then start the UI");
         Console.WriteLine("  Double-click WinAppGuardUninstall.exe  full uninstall (service / rules / shortcut / records / settings / folder)");
         Console.WriteLine();
         Console.WriteLine("  WinAppGuardSetup.exe --install     install (Npcap first, then copy files + create service + start)");
@@ -1662,8 +1662,90 @@ internal static class Program
             ? RepairWithBanner(allowOwnerMismatch)
             : InstallWithBanner(allowOwnerMismatch);
 
+        if (code == 0)
+        {
+            TryLaunchUi();
+        }
+
         PauseIfInteractive();
         return code;
+    }
+
+    /// <summary>
+    /// 6.0.3：安装/修复完成后自动启动界面。
+    ///
+    /// 安装器是提权运行的，直接 <see cref="Process.Start(string)"/> 会把界面也提权；
+    /// 这里通过登录用户的 shell（explorer.exe）拉起，让界面保持普通权限运行。
+    /// 提权账户和登录账户不一致时跳过，否则界面起来也过不了所有者校验。
+    /// </summary>
+    private static void TryLaunchUi()
+    {
+        try
+        {
+            var uiPath = Path.Combine(InstallDirectory, UiExeName);
+
+            if (!File.Exists(uiPath))
+            {
+                return;
+            }
+
+            if (IsUiRunning(uiPath))
+            {
+                return;
+            }
+
+            var current = OwnerAccount.GetCurrentSid();
+            var interactive = OwnerAccount.TryGetInteractiveSid(out _);
+
+            if (interactive is not null && !interactive.Equals(current))
+            {
+                Bilingual.Say(
+                    "提权账户与登录账户不同，跳过自动启动界面；请用所有者账户打开。",
+                    "The elevated account differs from the signed-in account; skipping UI auto-start.");
+                return;
+            }
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "explorer.exe"),
+                Arguments = $"\"{uiPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+            using var process = Process.Start(startInfo);
+
+            Bilingual.Say("已启动界面。", "The UI was started.");
+        }
+        catch (Exception ex)
+        {
+            Bilingual.Fail(
+                $"自动启动界面失败（可双击桌面快捷方式）：{ex.Message}",
+                $"Failed to start the UI automatically (use the desktop shortcut): {ex.Message}");
+        }
+    }
+
+    private static bool IsUiRunning(string uiPath)
+    {
+        foreach (var process in Process.GetProcessesByName("WinAppGuard"))
+        {
+            try
+            {
+                var executable = process.MainModule?.FileName;
+
+                if (!string.IsNullOrEmpty(executable)
+                    && string.Equals(executable, uiPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                // 拿不到路径（权限/已退出）时忽略这个进程。
+            }
+        }
+
+        return false;
     }
 
     private static int InstallWithBanner(bool allowOwnerMismatch)

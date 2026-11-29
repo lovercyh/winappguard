@@ -154,6 +154,7 @@ public static class PayloadCatalog
         ServiceProtocol.Commands.IdsConfigure
             or ServiceProtocol.Commands.IdsAck
             or ServiceProtocol.Commands.IdsSuppress
+            or ServiceProtocol.Commands.IdsBlock
             or ServiceProtocol.Commands.IdsClear
             or ServiceProtocol.Commands.AlertIdsAck
             or ServiceProtocol.Commands.AlertIdsAckAll
@@ -172,6 +173,7 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.ReleaseAntiScanBlock
             or ServiceProtocol.Commands.ClearAntiScan
             or ServiceProtocol.Commands.ConfigureLan
+            or ServiceProtocol.Commands.ScanLan
             or ServiceProtocol.Commands.ClearLan
             or ServiceProtocol.Commands.TrustLan
             or ServiceProtocol.Commands.BlockLanDhcp

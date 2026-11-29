@@ -36,6 +36,28 @@ public sealed class PayloadCatalogTests
     }
 
     [Fact]
+    public void LanScanReturnsQueryView()
+    {
+        Assert.Equal(
+            typeof(EmptyPayload),
+            PayloadCatalog.RequestTypeFor(ServiceProtocol.Commands.ScanLan));
+        Assert.Equal(
+            typeof(QueryView),
+            PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.ScanLan));
+    }
+
+    [Fact]
+    public void IdsBlockReturnsQueryView()
+    {
+        Assert.Equal(
+            typeof(IdsCommand),
+            PayloadCatalog.RequestTypeFor(ServiceProtocol.Commands.IdsBlock));
+        Assert.Equal(
+            typeof(QueryView),
+            PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.IdsBlock));
+    }
+
+    [Fact]
     public void UnknownCommandIsNotMappedToReadPayload()
     {
         Assert.Throws<InvalidOperationException>(

@@ -35,6 +35,7 @@ internal static class EmbeddedPayload
     internal const string ThreatFoxCsvName = "threatfox-full.csv";
     internal const string ThreatFoxRulesName = "threatfox.rules";
     internal const string ThreatFoxNoticeName = "THREATFOX-NOTICE.txt";
+    internal const string OuiCsvName = "oui.csv";
     internal const string EtLicenseName = "ET-LICENSE";
     internal const string EtBsdLicenseName = "ET-BSD-License.txt";
     internal const string EtGplLicenseName = "ET-GPL-2.0.txt";
@@ -104,7 +105,8 @@ internal static class EmbeddedPayload
                     or EtGplLicenseName or EtClassificationName
                     or SuricataSourceOfferName or GplLicenseName or ThirdPartyNoticesName
                     or EtStandardCategoriesZipName
-                    or ThreatFoxCsvName or ThreatFoxRulesName or ThreatFoxNoticeName))
+                    or ThreatFoxCsvName or ThreatFoxRulesName or ThreatFoxNoticeName
+                    or OuiCsvName))
                 {
                     continue;
                 }

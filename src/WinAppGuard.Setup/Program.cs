@@ -2098,6 +2098,15 @@ internal static class Program
 
             if (File.Exists(categoriesZip))
             {
+                // 6.0.4：规则改为整目录替换，先删掉旧分类，避免已删除的分类文件残留。
+                var standardRulesDirectory = Path.Combine(
+                    ServicePaths.SuricataRulesDirectory, "standard");
+
+                if (Directory.Exists(standardRulesDirectory))
+                {
+                    Directory.Delete(standardRulesDirectory, recursive: true);
+                }
+
                 ZipFile.ExtractToDirectory(
                     categoriesZip,
                     ServicePaths.SuricataRulesDirectory,
@@ -2110,6 +2119,7 @@ internal static class Program
             CopyIfDifferent(
                 payload.ThreatFoxNotice,
                 Path.Combine(ServicePaths.ThreatFoxDirectory, "THREATFOX-NOTICE.txt"));
+            CopyIfDifferent(payload.OuiCsv, Path.Combine(InstallDirectory, "oui.csv"));
 
             EnsureSuricataInstalled(payload);
             RemoveSuricataDesktopShortcuts();
@@ -2580,6 +2590,9 @@ internal static class Program
 
         internal string ThreatFoxNotice => Path.Combine(
             DirectoryPath, EmbeddedPayload.ThreatFoxNoticeName);
+
+        internal string OuiCsv => Path.Combine(
+            DirectoryPath, EmbeddedPayload.OuiCsvName);
 
         internal string EtLicense => Path.Combine(
             DirectoryPath, EmbeddedPayload.EtLicenseName);

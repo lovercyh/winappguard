@@ -1,3 +1,4 @@
+using System.Net;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
@@ -481,6 +482,125 @@ internal static class IdsHost
     }
 
     /// <summary>5.8：把当前所有未读 IDS 告警一次性标记为已读。</summary>
+    internal static QueryView Block(ServiceRequest request)
+    {
+        var id = request.IdsAlertId;
+
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return Error(request, "缺少告警 id。");
+        }
+
+        IdsAlert? alert;
+
+        lock (Gate)
+        {
+            alert = _alerts.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+        }
+
+        if (alert is null)
+        {
+            return Error(request, "告警不存在或已被清空。");
+        }
+
+        var minutes = Math.Clamp(request.IdsBlockMinutes, 1, 60);
+        var targets = new List<(string Kind, string Target)>();
+        var failure = string.Empty;
+
+        switch (alert.EndpointKind)
+        {
+            case "ip-port" when !string.IsNullOrWhiteSpace(alert.RemoteAddress) && alert.RemotePort > 0:
+                targets.Add((
+                    "ip-port",
+                    string.IsNullOrWhiteSpace(alert.Protocol)
+                        ? $"{alert.RemoteAddress}|{alert.RemotePort}"
+                        : $"{alert.RemoteAddress}|{alert.RemotePort}|{alert.Protocol}"));
+                break;
+
+            case "ip" when !string.IsNullOrWhiteSpace(alert.RemoteAddress):
+                targets.Add(("ip", alert.RemoteAddress!));
+                break;
+
+            case "domain":
+            {
+                var domain = string.IsNullOrWhiteSpace(alert.RemoteAddress)
+                    ? alert.Target
+                    : alert.RemoteAddress!;
+
+                try
+                {
+                    foreach (var address in Dns.GetHostAddresses(domain)
+                                 .Where(address => !IPAddress.IsLoopback(address))
+                                 .Take(8))
+                    {
+                        targets.Add(("ip", address.ToString()));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failure = $"域名解析失败：{ex.Message}";
+                }
+
+                break;
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return Error(
+                request,
+                failure.Length > 0
+                    ? failure
+                    : "这条告警没有可拦截的远端目标，请选择「拦截此程序」。");
+        }
+
+        var affected = 0;
+
+        foreach (var target in targets)
+        {
+            var response = NetworkBlockHost.Add(
+                request,
+                target.Kind,
+                target.Target,
+                minutes,
+                alert.Id,
+                alert.RuleName);
+
+            if (response.Ok)
+            {
+                affected++;
+            }
+            else
+            {
+                failure = response.Error ?? failure;
+            }
+        }
+
+        if (affected == 0)
+        {
+            return Error(request, failure.Length > 0 ? failure : "拦截失败。");
+        }
+
+        lock (Gate)
+        {
+            _state.AlertStatuses[alert.Id] = "blocked";
+            alert.Status = "blocked";
+        }
+
+        PersistState();
+
+        ServiceLog.Operation(
+            "WAG-IDS-013",
+            $"IDS remote block: alert={alert.Id}, targets={affected}, minutes={minutes}.");
+
+        return new QueryView
+        {
+            Ok = true,
+            Affected = affected,
+            IdsStatus = GetStatus(),
+        };
+    }
+
     internal static QueryView AckAll(ServiceRequest request)
     {
         var changed = 0;
@@ -711,6 +831,28 @@ internal static class IdsHost
     private static IdsAlert ToIocAlert(IocHit hit)
     {
         var identity = ProcessResolver.Resolve(hit.Pid);
+        var isIp = hit.Kind == "ip";
+        string? remoteAddress = null;
+        var remotePort = 0;
+
+        if (isIp)
+        {
+            var colon = hit.Target.LastIndexOf(':');
+
+            if (colon > 0)
+            {
+                remoteAddress = hit.Target[..colon];
+
+                if (int.TryParse(hit.Target[(colon + 1)..], out var parsedPort))
+                {
+                    remotePort = parsedPort;
+                }
+            }
+            else
+            {
+                remoteAddress = hit.Target;
+            }
+        }
 
         return new IdsAlert
         {
@@ -720,7 +862,7 @@ internal static class IdsHost
                 : hit.Confidence >= 75
                     ? IdsSeverity.Medium
                     : IdsSeverity.Low,
-            RuleId = hit.Kind == "ip" ? "ioc-ip" : "ioc-domain",
+            RuleId = isIp ? "ioc-ip" : "ioc-domain",
             RuleName = string.IsNullOrWhiteSpace(hit.Malware) ? "ThreatFox IOC" : hit.Malware,
             Pid = hit.Pid,
             ProcessName = identity.Name,
@@ -729,6 +871,11 @@ internal static class IdsHost
             Evidence = $"ThreatFox: {hit.Malware} / {hit.ThreatType} / " +
                        $"confidence {hit.Confidence}% / {hit.Reference}",
             DedupKey = $"ioc|{hit.Kind}|{hit.Target}|{hit.Pid}",
+            RemoteAddress = remoteAddress,
+            RemotePort = remotePort,
+            EndpointKind = isIp
+                ? (remotePort > 0 ? "ip-port" : "ip")
+                : "domain",
         };
     }
 
@@ -840,6 +987,12 @@ internal static class IdsHost
         Target = alert.Target,
         Evidence = alert.Evidence,
         Status = AlertStatus(alert.Id),
+        RemoteAddress = alert.RemoteAddress,
+        RemotePort = alert.RemotePort,
+        LocalAddress = alert.LocalAddress,
+        LocalPort = alert.LocalPort,
+        Protocol = alert.Protocol,
+        EndpointKind = alert.EndpointKind,
     };
 
     private static IdsSuppressionDto ToDto(IdsSuppression suppression) => new()

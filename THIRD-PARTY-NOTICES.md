@@ -13,7 +13,7 @@ WinAppGuard 5.0 整体按 **GNU General Public License v2.0** 发布，见根目
 ## ET Open（Emerging Threats Open）
 
 - 项目：https://rules.emergingthreats.net/open/
-- 规则版本：Suricata 7.0.3 规则包（随包快照，非自动更新）
+- 规则：ET Open（随包快照，整目录替换，不自动更新）
 - 许可证：混合
   - sids `2000000–2799999`：BSD-3-Clause，见 `ET-BSD-License.txt`
   - sids `1–3464`、`100000000–100000908`：GPL-2.0，见 `ET-GPL-2.0.txt`
@@ -34,6 +34,13 @@ WinAppGuard 5.0 整体按 **GNU General Public License v2.0** 发布，见根目
   - ThreatFox（以及 URLhaus / MalwareBazaar）受 abuse.ch 条款约束，商用或再分发
     可能需要由 Spamhaus 管理的订阅；发布前请核对条款与授权；
   - 安装后随包说明位于 `%ProgramData%\WinAppGuard\threatfox\NOTICE.txt`。
+
+## IEEE OUI（厂商前缀表）
+
+- 来源：https://standards-oui.ieee.org/oui/oui.csv（MA-L 公开注册表）
+- 随包文件：`oui.csv`
+- 用途：局域网设备扫描时离线显示厂商名，不联网查询。
+- 数据按原样随包，仅用于 MAC 前缀匹配。
 
 ## Npcap
 

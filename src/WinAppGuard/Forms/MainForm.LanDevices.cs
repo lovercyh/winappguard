@@ -1,14 +1,20 @@
 using WinAppGuard.Contracts;
+using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Localization;
 
 namespace WinAppGuard.Forms;
 
-/// <summary>6.0：局域网设备信任清单（按 ARP/DHCP 事件里的 MAC 聚合）。</summary>
+/// <summary>6.0.4：局域网设备清单（扫描结果 + ARP/DHCP 事件回退）。</summary>
 public sealed partial class MainForm
 {
     private TabPage _tabLanDevices = null!;
     private DataGridView _lanDeviceGrid = null!;
     private Button _lanDeviceTrustButton = null!;
+    private Button _lanDeviceScanButton = null!;
+    private Label _lanDeviceScanStatus = null!;
+    private System.Windows.Forms.Timer? _lanScanTimer;
+
+    private List<LanDeviceDto> _lanDevices = new();
 
     private void InitializeLanDevicePage()
     {
@@ -25,7 +31,16 @@ public sealed partial class MainForm
             Dock = DockStyle.Top,
             Height = 38,
             FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
         };
+
+        _lanDeviceScanButton = new Button
+        {
+            Text = Localizer.T("扫描局域网…"),
+            AutoSize = true,
+        };
+        _lanDeviceScanButton.Click += OnLanDeviceScanClick;
+        top.Controls.Add(_lanDeviceScanButton);
 
         _lanDeviceTrustButton = new Button
         {
@@ -34,6 +49,15 @@ public sealed partial class MainForm
         };
         _lanDeviceTrustButton.Click += OnLanDeviceTrustClick;
         top.Controls.Add(_lanDeviceTrustButton);
+
+        _lanDeviceScanStatus = new Label
+        {
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Margin = new Padding(12, 8, 0, 0),
+            Text = Localizer.T("尚未扫描"),
+        };
+        top.Controls.Add(_lanDeviceScanStatus);
 
         _lanDeviceGrid = new DataGridView
         {
@@ -47,14 +71,20 @@ public sealed partial class MainForm
             BackgroundColor = Color.White,
         };
 
-        AddLanDeviceColumn("MAC", nameof(LanDeviceRow.Mac), 160);
-        AddLanDeviceColumn(Localizer.T("最近 IP"), nameof(LanDeviceRow.Ip), 160);
-        AddLanDeviceColumn(Localizer.T("事件数"), nameof(LanDeviceRow.Count), 70);
-        AddLanDeviceColumn(Localizer.T("最近出现"), nameof(LanDeviceRow.LastSeen), 150);
+        AddLanDeviceColumn(Localizer.T("设备名"), nameof(LanDeviceRow.Name), 170);
+        AddLanDeviceColumn("IP", nameof(LanDeviceRow.Ip), 120);
+        AddLanDeviceColumn("MAC", nameof(LanDeviceRow.Mac), 150);
+        AddLanDeviceColumn(Localizer.T("厂商"), nameof(LanDeviceRow.Vendor), 200);
+        AddLanDeviceColumn(Localizer.T("来源"), nameof(LanDeviceRow.Source), 70);
+        AddLanDeviceColumn(Localizer.T("最近发现"), nameof(LanDeviceRow.LastSeen), 150);
+        AddLanDeviceColumn(Localizer.T("信任"), nameof(LanDeviceRow.TrustedText), 70);
 
         _tabLanDevices.Controls.Add(_lanDeviceGrid);
         _tabLanDevices.Controls.Add(top);
         _protectionTabs.Controls.Add(_tabLanDevices);
+
+        _lanScanTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _lanScanTimer.Tick += OnLanScanTimerTick;
     }
 
     private void AddLanDeviceColumn(string header, string property, int width)
@@ -74,23 +104,120 @@ public sealed partial class MainForm
             return;
         }
 
-        var devices = _lanEvents
-            .Where(item => !string.IsNullOrWhiteSpace(item.SourceMac))
-            .GroupBy(item => item.SourceMac!, StringComparer.OrdinalIgnoreCase)
-            .Select(group =>
-            {
-                var latest = group.OrderByDescending(item => item.TimeUtc).First();
-                return new LanDeviceRow(
-                    group.Key,
-                    latest.TargetIp ?? string.Empty,
-                    group.Count().ToString(),
-                    latest.TimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
-            })
-            .OrderByDescending(item => item.LastSeen)
-            .ToList();
+        List<LanDeviceRow> devices;
+
+        if (_lanDevices.Count > 0)
+        {
+            devices = _lanDevices
+                .Select(device => new LanDeviceRow(
+                    string.IsNullOrWhiteSpace(device.Name) ? Localizer.T("未知设备") : device.Name,
+                    device.Ip,
+                    device.Mac,
+                    device.Vendor,
+                    string.IsNullOrWhiteSpace(device.Source) ? "scan" : device.Source,
+                    device.LastSeenUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                    device.Trusted ? Localizer.T("已信任") : string.Empty))
+                .OrderByDescending(item => item.LastSeen)
+                .ToList();
+        }
+        else
+        {
+            // 还没有扫描结果时，回退到 ARP/DHCP 事件里的 MAC。
+            devices = _lanEvents
+                .Where(item => !string.IsNullOrWhiteSpace(item.SourceMac))
+                .GroupBy(item => item.SourceMac!, StringComparer.OrdinalIgnoreCase)
+                .Select(group =>
+                {
+                    var latest = group.OrderByDescending(item => item.TimeUtc).First();
+                    return new LanDeviceRow(
+                        Localizer.T("未知设备"),
+                        latest.TargetIp ?? string.Empty,
+                        group.Key,
+                        string.Empty,
+                        "traffic",
+                        latest.TimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                        string.Empty);
+                })
+                .OrderByDescending(item => item.LastSeen)
+                .ToList();
+        }
 
         _lanDeviceGrid.DataSource = devices;
         _lanDeviceTrustButton.Enabled = devices.Count > 0;
+
+        var status = _lanStatus;
+
+        if (status is not null && !string.IsNullOrWhiteSpace(status.ScanMessage))
+        {
+            _lanDeviceScanStatus.Text = status.ScanMessage;
+        }
+        else
+        {
+            _lanDeviceScanStatus.Text = devices.Count > 0
+                ? Localizer.F("共 {0} 台设备", devices.Count)
+                : Localizer.T("尚未扫描");
+        }
+
+        _lanDeviceScanButton.Enabled = !(status?.Scanning ?? false);
+        _lanScanTimer ??= null;
+    }
+
+    private async void OnLanDeviceScanClick(object? sender, EventArgs e)
+    {
+        if (!_lanServiceAvailable)
+        {
+            UiMessageBox.Show(
+                this,
+                Localizer.T("服务未运行，无法扫描局域网。"),
+                AppConstants.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        _lanDeviceScanButton.Enabled = false;
+        _lanDeviceScanStatus.Text = Localizer.T("正在扫描局域网…");
+
+        try
+        {
+            var response = await CallServiceAsync<QueryView>(
+                ServiceProtocol.Commands.ScanLan,
+                new ServiceRequest(),
+                Localizer.T("扫描局域网"));
+
+            if (response is null)
+            {
+                return;
+            }
+
+            if (response.LanStatus is { } status && !string.IsNullOrWhiteSpace(status.ScanMessage))
+            {
+                _lanDeviceScanStatus.Text = status.ScanMessage;
+            }
+
+            _lanScanTimer?.Start();
+        }
+        catch (Exception ex)
+        {
+            _lanDeviceScanStatus.Text = Localizer.T("扫描失败");
+            ShowError(Localizer.T("扫描局域网失败"), ex, "LAN scan failed");
+            _lanDeviceScanButton.Enabled = true;
+        }
+    }
+
+    private async void OnLanScanTimerTick(object? sender, EventArgs e)
+    {
+        await RefreshLanAsync();
+
+        var scanning = _lanStatus?.Scanning == true;
+
+        if (scanning)
+        {
+            return;
+        }
+
+        _lanScanTimer?.Stop();
+        _lanDeviceScanButton.Enabled = true;
     }
 
     private void OnLanDeviceTrustClick(object? sender, EventArgs e)
@@ -103,5 +230,12 @@ public sealed partial class MainForm
         TrustLan("device", row.Mac, Localizer.T("信任局域网设备"));
     }
 
-    private sealed record LanDeviceRow(string Mac, string Ip, string Count, string LastSeen);
+    private sealed record LanDeviceRow(
+        string Name,
+        string Ip,
+        string Mac,
+        string Vendor,
+        string Source,
+        string LastSeen,
+        string TrustedText);
 }

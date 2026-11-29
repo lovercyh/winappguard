@@ -4040,7 +4040,15 @@ public partial class MainForm : Form
             return;
         }
 
-        var path = dialog.FileName;
+        await AddProgramToBlocklistAsync(dialog.FileName);
+    }
+
+    /// <summary>
+    /// 6.0.4：把程序加入黑名单的完整流程，黑名单页和 IDS 页共用。
+    /// 作用范围 → 阻断时长 → 写规则；规则会出现在黑名单页。
+    /// </summary>
+    private async Task<bool> AddProgramToBlocklistAsync(string path)
+    {
         var name = Path.GetFileName(path);
 
         if (ProtectedProcesses.IsProtected(path, out var reason))
@@ -4051,14 +4059,14 @@ public partial class MainForm : Form
                 AppConstants.AppName,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
-            return;
+            return false;
         }
 
         var scope = RuleScopeForm.Ask(DialogOwner, RuleScope.Any);
 
         if (scope is null)
         {
-            return;
+            return false;
         }
 
         var confirmed = ConfirmForm.Show(
@@ -4080,14 +4088,16 @@ public partial class MainForm : Form
                     : Localizer.IsEnglish
                         ? $"Only \"{DescribeScopeEnglish(scope)}\" is blocked: connections on other ports or networks are unaffected."
                         : $"只拦「{scope.Describe()}」：其它端口 / 网络位置上的连接不受影响。",
-                "这是永久规则，要恢复请回到这一页删除它。",
-                "想限时阻止（30 分钟 / 2 小时 / 下次重启），请到「联网连接」页操作。",
+                "阻断时长在下方选择；临时规则到期后会自动删除。",
+                "规则会出现在「黑名单」页，随时可以手动删除。",
             },
-            confirmText: "阻止");
+            confirmText: "阻止",
+            offerDuration: true,
+            out var chosenExpiry);
 
         if (!confirmed)
         {
-            return;
+            return false;
         }
 
         try
@@ -4098,22 +4108,26 @@ public partial class MainForm : Form
                 {
                     Value = path,
                     Action = "block",
-                    Expiry = RuleExpiry.Never.Encode(),
+                    Expiry = chosenExpiry.Encode(),
                     Scope = scope.Encode(),
                 },
                 "加入黑名单");
 
             if (response is null)
             {
-                return;
+                return false;
             }
 
-            LocalLog.Operation(LocalLog.Pick($"加入黑名单：{path}（范围 {scope.Describe()}）", $"Add to blocklist: {path} (scope {DescribeScopeEnglish(scope)})."));
+            LocalLog.Operation(LocalLog.Pick(
+                $"加入黑名单：{path}（范围 {scope.Describe()}）",
+                $"Add to blocklist: {path} (scope {DescribeScopeEnglish(scope)})."));
             AfterRulesChanged();
+            return true;
         }
         catch (Exception ex)
         {
             ShowError("加入黑名单失败", ex, "Failed to add to the blocklist");
+            return false;
         }
     }
 

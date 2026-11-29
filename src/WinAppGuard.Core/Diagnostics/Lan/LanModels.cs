@@ -139,6 +139,27 @@ public sealed class LanSettings
     public bool DhcpBlockEnabled { get; set; }
 }
 
+/// <summary>6.0.4：扫描发现的一台局域网设备。</summary>
+public sealed class LanDevice
+{
+    public string Mac { get; set; } = string.Empty;
+
+    public string Ip { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Vendor { get; set; } = string.Empty;
+
+    /// <summary>scan / dhcp / traffic。</summary>
+    public string Source { get; set; } = string.Empty;
+
+    public string Adapter { get; set; } = string.Empty;
+
+    public DateTime FirstSeenUtc { get; set; }
+
+    public DateTime LastSeenUtc { get; set; }
+}
+
 /// <summary>4.2：落盘状态（基线 / 服务器 / 信任 / 设置 / 阻断）。</summary>
 public sealed class LanState
 {
@@ -155,6 +176,9 @@ public sealed class LanState
 
     /// <summary>6.0：用户信任的局域网设备 MAC；信任后该 MAC 的 ARP/DHCP 告警静默。</summary>
     public List<string> TrustedDevices { get; set; } = new();
+
+    /// <summary>6.0.4: devices discovered by a LAN scan, deduplicated by MAC.</summary>
+    public List<LanDevice> Devices { get; set; } = new();
 
     /// <summary>4.3：DNS 基线就绪时间。</summary>
     public DateTime? DnsBaselineReadyUtc { get; set; }

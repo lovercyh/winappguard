@@ -26,6 +26,7 @@ public sealed partial class MainForm
     private Button _idsSuppressButton = null!;
     private Button _idsSettingsButton = null!;
     private Button _idsClearButton = null!;
+    private Button _idsBlockButton = null!;
     private Label _idsSummaryLabel = null!;
     private DataGridViewBuffered _idsGrid = null!;
     private System.Windows.Forms.Timer? _idsNotifyTimer;
@@ -57,7 +58,7 @@ public sealed partial class MainForm
             Width = 1000,
             Height = 20,
             ForeColor = Color.FromArgb(191, 87, 0),
-            Text = "只检测、不阻断：这里列出可疑的连接行为，不会自动拦截任何程序。",
+            Text = "只告警、不自动拦截：可选中告警后手动拦截远端或程序。",
             AutoEllipsis = true,
         };
 
@@ -151,6 +152,14 @@ public sealed partial class MainForm
         };
         _idsClearButton.Click += OnIdsClearClick;
 
+        _idsBlockButton = new Button
+        {
+            Location = new Point(946, 23),
+            Width = 88,
+            Text = "拦截…",
+        };
+        _idsBlockButton.Click += OnIdsBlockClick;
+
         _idsSummaryLabel = new Label
         {
             Location = new Point(96, 58),
@@ -191,6 +200,7 @@ public sealed partial class MainForm
             _idsSuppressButton,
             _idsSettingsButton,
             _idsClearButton,
+            _idsBlockButton,
             _idsSummaryLabel,
             hint,
         });
@@ -422,7 +432,7 @@ public sealed partial class MainForm
         ShowTrayBalloon(
             Localizer.T("IDS 发现高危可疑行为"),
             Localizer.F(
-                "{0} → {1}\n点击打开「IDS」页查看证据（只检测，不阻断）。",
+                "{0} → {1}\n点击打开「IDS」页查看证据（只告警，可手动拦截）。",
                 process,
                 high.Target),
             ToolTipIcon.Warning);
@@ -520,6 +530,7 @@ public sealed partial class MainForm
         {
             "ack" => "已读",
             "ignored" => "已忽略",
+            "blocked" => "已拦截",
             _ => "未读",
         }),
         ToolTip = string.IsNullOrEmpty(alert.ProcessPath)
@@ -554,7 +565,7 @@ public sealed partial class MainForm
         else if (!status.Enabled)
         {
             text = Localizer.F(
-                "IDS 已关闭 · 共 {0} 条告警 · 点「设置…」可开启（只检测，不阻断）。",
+                "IDS 已关闭 · 共 {0} 条告警 · 点「设置…」可开启（只告警，可手动拦截）。",
                 _idsAlerts.Count);
         }
         else
@@ -563,7 +574,7 @@ public sealed partial class MainForm
             var collecting = Localizer.T(status.Collecting ? "采集中" : "采集未运行");
 
             text = Localizer.F(
-                "IDS 已开启 · {0}敏感度 · {1} · 只检测、不阻断 · flow {2} · 事件 {3} · 未读 {4}",
+                "IDS 已开启 · {0}敏感度 · {1} · 只告警、可手动拦截 · flow {2} · 事件 {3} · 未读 {4}",
                 sensitivity,
                 collecting,
                 status.FlowCount,
@@ -602,6 +613,14 @@ public sealed partial class MainForm
         _idsSuppressButton.Enabled = available && selected is not null;
         _idsSettingsButton.Enabled = available;
         _idsClearButton.Enabled = available && _idsAlerts.Count > 0;
+
+        var blockable = selected is not null
+                        && _idsAlerts.FirstOrDefault(alert => alert.Id == selected.Id) is
+                        { } current
+                        && (current.EndpointKind is "ip-port" or "ip" or "domain"
+                            || !string.IsNullOrWhiteSpace(current.ProcessPath));
+
+        _idsBlockButton.Enabled = available && blockable;
     }
 
     private IdsRow? SelectedIdsRow()
@@ -683,6 +702,82 @@ public sealed partial class MainForm
         {
             ShowError("全部标记 IDS 告警为已读失败", ex, "Failed to mark all IDS alerts as read");
         }
+    }
+
+    private async void OnIdsBlockClick(object? sender, EventArgs e)
+    {
+        var row = SelectedIdsRow();
+
+        if (row is null)
+        {
+            return;
+        }
+
+        var alert = _idsAlerts.FirstOrDefault(item => item.Id == row.Id);
+
+        if (alert is null)
+        {
+            return;
+        }
+
+        var choice = IdsBlockForm.Ask(DialogOwner, alert);
+
+        if (choice is null)
+        {
+            return;
+        }
+
+        if (string.Equals(choice.Value.Mode, "remote", StringComparison.Ordinal))
+        {
+            var response = Gateway.TryElevatedRequest(
+                new ServiceRequest
+                {
+                    Command = ServiceProtocol.Commands.IdsBlock,
+                    IdsAlertId = alert.Id,
+                    IdsBlockMinutes = choice.Value.Minutes,
+                },
+                out var error);
+
+            if (response is not { Ok: true })
+            {
+                UiMessageBox.Show(
+                    DialogOwner,
+                    error ?? response?.Error ?? Localizer.T("拦截失败。"),
+                    Localizer.T("拦截失败"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return;
+            }
+
+            await RefreshIdsAsync();
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(alert.ProcessPath))
+        {
+            return;
+        }
+
+        var blocked = await AddProgramToBlocklistAsync(alert.ProcessPath);
+
+        if (!blocked)
+        {
+            return;
+        }
+
+        try
+        {
+            await CallAlertServiceAsync<QueryView>(
+                ServiceProtocol.Commands.AlertIdsAck,
+                new ServiceRequest { IdsAlertId = alert.Id },
+                Localizer.T("标记 IDS 告警为已读"));
+        }
+        catch (Exception ex)
+        {
+            LocalLog.Warning($"更新 IDS 告警状态失败：{ex.Message}");
+        }
+
+        await RefreshIdsAsync();
     }
 
     private async void OnIdsSuppressClick(object? sender, EventArgs e)
@@ -804,7 +899,7 @@ public sealed partial class MainForm
             ShowTrayBalloon(
                 Localizer.T(_idsSettings.Enabled ? "IDS 已开启" : "IDS 已关闭"),
                 Localizer.T(_idsSettings.Enabled
-                    ? "只检测、不阻断；发现高危可疑行为时会托盘提示。"
+                    ? "只告警、不自动拦截；高危告警会托盘提示。"
                     : "不再产生新的 IDS 告警，已有告警仍保留到保留期结束。"));
         }
         catch (Exception ex)
@@ -827,7 +922,7 @@ public sealed partial class MainForm
             warnings: new[]
             {
                 "只删除告警记录，不会解除任何阻止规则。",
-                "IDS 仍然只检测、不阻断。",
+                "IDS 仍然只告警，不会自动拦截。",
             },
             confirmText: "清空告警");
 

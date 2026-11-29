@@ -371,6 +371,7 @@ public sealed partial class MainForm
                 _lanGateways = result.Value.Gateways;
                 _lanServers = result.Value.Servers;
                 _lanBlocks = result.Value.Blocks;
+                _lanDevices = result.Value.Devices;
                 _lanStatus = result.Value.Status;
                 _lanSettings = result.Value.Settings ?? _lanSettings;
                 ApplyLanSettingsToControls();
@@ -415,6 +416,7 @@ public sealed partial class MainForm
                     view.LanGateways ?? new List<LanGatewayDto>(),
                     view.LanDhcpServers ?? new List<LanDhcpServerDto>(),
                     view.LanBlocks ?? new List<LanBlockDto>(),
+                    view.LanDevices ?? new List<LanDeviceDto>(),
                     view.LanStatus,
                     view.LanSettings);
         }
@@ -429,6 +431,7 @@ public sealed partial class MainForm
         List<LanGatewayDto> Gateways,
         List<LanDhcpServerDto> Servers,
         List<LanBlockDto> Blocks,
+        List<LanDeviceDto> Devices,
         LanStatusDto? Status,
         LanSettingsDto? Settings);
 

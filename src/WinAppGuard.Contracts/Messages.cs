@@ -60,6 +60,9 @@ public sealed class ServiceRequest
     /// <summary>要确认的告警 id。</summary>
     public string? IdsAlertId { get; set; }
 
+    /// <summary>6.0.4: temporary block duration for an IDS alert (minutes).</summary>
+    public int IdsBlockMinutes { get; set; } = 10;
+
     /// <summary>要新增的抑制；<see cref="IdsRemoveSuppression"/> 为 true 时按 <see cref="IdsSuppressionDto.Id"/> 删除。</summary>
     public IdsSuppressionDto? IdsSuppression { get; set; }
 
@@ -234,8 +237,24 @@ public sealed class IdsAlertDto
     /// <summary>数值型证据摘要（英文/数字，不写中文）。</summary>
     public string Evidence { get; set; } = string.Empty;
 
-    /// <summary>new / ack / ignored。</summary>
+    /// <summary>new / ack / ignored / blocked。</summary>
     public string Status { get; set; } = "new";
+
+    /// <summary>6.0.4：远端地址（可用于拦截）。</summary>
+    public string? RemoteAddress { get; set; }
+
+    public int RemotePort { get; set; }
+
+    /// <summary>6.0.4：本机地址（连接级拦截用，当前多为空）。</summary>
+    public string? LocalAddress { get; set; }
+
+    public int LocalPort { get; set; }
+
+    /// <summary>6.0.4：TCP / UDP。</summary>
+    public string? Protocol { get; set; }
+
+    /// <summary>6.0.4：ip-port / ip / domain / none。</summary>
+    public string EndpointKind { get; set; } = "none";
 }
 
 /// <summary>3.7：IDS 设置。</summary>
@@ -658,6 +677,28 @@ public sealed class LanBlockDto
     public string? EventId { get; set; }
 }
 
+/// <summary>6.0.4: a device discovered by a LAN scan.</summary>
+public sealed class LanDeviceDto
+{
+    public string Mac { get; set; } = string.Empty;
+
+    public string Ip { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Vendor { get; set; } = string.Empty;
+
+    public string Source { get; set; } = string.Empty;
+
+    public string Adapter { get; set; } = string.Empty;
+
+    public DateTime FirstSeenUtc { get; set; }
+
+    public DateTime LastSeenUtc { get; set; }
+
+    public bool Trusted { get; set; }
+}
+
 /// <summary>4.2：局域网检测状态。</summary>
 public sealed class LanStatusDto
 {
@@ -676,6 +717,15 @@ public sealed class LanStatusDto
     public int EventCount { get; set; }
 
     public int BlockedCount { get; set; }
+
+    /// <summary>6.0.4: a LAN scan is running in the service.</summary>
+    public bool Scanning { get; set; }
+
+    public DateTime? ScanStartedUtc { get; set; }
+
+    public DateTime? ScanFinishedUtc { get; set; }
+
+    public string? ScanMessage { get; set; }
 
     // ---- 4.3：DNS 安全 ----
 

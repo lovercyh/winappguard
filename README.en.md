@@ -11,8 +11,12 @@
 WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a program list, it shows the
 **TCP connections that are online right now** — start from “which program is online”, end at “blocked”.
 
-> **Current release: 6.0.3**
+> **Current release: 6.0.4**
 >
+> - **Manual IDS blocking**: block the remote endpoint (IP:port, or a domain resolved to IPs) or block the program; program blocks appear on the blocklist page.
+> - **Blocklist durations**: adding a program now offers permanent / 30 minutes / 2 hours / until next boot, default permanent.
+> - **LAN device scan**: ARP plus NetBIOS / mDNS / SSDP name resolution and an offline OUI vendor database, showing device name, vendor, IP and MAC.
+> - **Full ET Open replacement**: the rule folder is replaced wholesale; the UI no longer shows a rule version or snapshot date.
 > - **Process context**: Kernel-Process ETW is on by default, attributing events by PID + process start time so PID reuse cannot mix up programs; if ETW fails it falls back to polling and retries the session every 10 seconds.
 > - **Program profiles**: per-program alert count, alerts/hour (EWMA), cold-start flag, service instance and LOLBin rule; metadata only, never command lines.
 > - **ThreatFox intel**: a bundled ThreatFox snapshot matched against IPs, domains and file hashes, alert-only. All three Suricata profiles append ThreatFox rules at their own confidence threshold.

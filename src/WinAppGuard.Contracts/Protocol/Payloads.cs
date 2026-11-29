@@ -107,6 +107,9 @@ public sealed class IdsCommand : RequestPayload
 
     public string? IdsAlertId { get; set; }
 
+    /// <summary>6.0.4: temporary block duration for an IDS alert.</summary>
+    public int IdsBlockMinutes { get; set; } = 10;
+
     public WinAppGuard.Contracts.IdsSuppressionDto? IdsSuppression { get; set; }
 
     public bool IdsRemoveSuppression { get; set; }
@@ -356,6 +359,8 @@ public sealed class QueryView : ResponsePayload
     public List<WinAppGuard.Contracts.LanDhcpServerDto>? LanDhcpServers { get; set; }
 
     public List<WinAppGuard.Contracts.LanBlockDto>? LanBlocks { get; set; }
+
+    public List<WinAppGuard.Contracts.LanDeviceDto>? LanDevices { get; set; }
 
     public WinAppGuard.Contracts.LanSettingsDto? LanSettings { get; set; }
 

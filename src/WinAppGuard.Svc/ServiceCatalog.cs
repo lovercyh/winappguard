@@ -202,6 +202,12 @@ internal static class ServiceCatalog
 
         Route(
             router,
+            ServiceProtocol.Commands.IdsBlock,
+            IdsModule,
+            context => IdsHost.Block(context.Request));
+
+        Route(
+            router,
             ServiceProtocol.Commands.IdsClear,
             IdsModule,
             context => IdsHost.Clear(context.Request));
@@ -296,6 +302,12 @@ internal static class ServiceCatalog
             ServiceProtocol.Commands.QueryLan,
             LanModule,
             context => LanHost.Query(context.Request));
+
+        Route(
+            router,
+            ServiceProtocol.Commands.ScanLan,
+            LanModule,
+            context => LanHost.Scan(context.Request));
 
         Route(
             router,

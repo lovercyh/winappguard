@@ -80,5 +80,13 @@ public static class LanStateStore
             .Select(item => item.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        state.Devices = (state.Devices ?? new List<LanDevice>())
+            .Where(item => !string.IsNullOrWhiteSpace(item.Mac))
+            .GroupBy(item => item.Mac.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderByDescending(item => item.LastSeenUtc).First())
+            .OrderByDescending(item => item.LastSeenUtc)
+            .Take(512)
+            .ToList();
     }
 }

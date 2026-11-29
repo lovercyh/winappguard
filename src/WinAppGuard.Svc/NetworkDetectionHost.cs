@@ -638,7 +638,7 @@ internal static class NetworkDetectionHost
             Preparing = SuricataHost.Preparing,
             Collecting = _reader is not null && SuricataHost.IsRunning,
             SuricataVersion = SuricataHost.Version,
-            RulesVersion = "ET Open 7.0.3",
+            RulesVersion = "ET Open",
             RuleCount = SuricataHost.RuleCount,
             RuleProfile = _state.Settings.RuleProfile,
             LastError = _lastError ?? SuricataHost.LastError,

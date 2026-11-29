@@ -165,6 +165,9 @@ public static class ServiceProtocol
         /// <summary>3.7：新增或取消一条抑制（写，需提权）。</summary>
         public const string IdsSuppress = "write.ids.suppress";
 
+        /// <summary>6.0.4: block the remote endpoint of an IDS alert (temporary WFP).</summary>
+        public const string IdsBlock = "write.ids.block";
+
         /// <summary>3.7：清空告警（写，需提权）。</summary>
         public const string IdsClear = "write.ids.clear";
 
@@ -218,6 +221,9 @@ public static class ServiceProtocol
 
         /// <summary>4.2：读取局域网状态、事件、网关、DHCP 服务器与阻断（只读）。</summary>
         public const string QueryLan = "query.lan";
+
+        /// <summary>6.0.4: run a LAN device scan in the service (read-only command).</summary>
+        public const string ScanLan = "lan.scan";
 
         /// <summary>4.2：修改保留期与 DHCP 阻断总开关（写，需提权）。</summary>
         public const string ConfigureLan = "write.lan.configure";

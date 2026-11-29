@@ -16,6 +16,7 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.QueryNetworkDetection
             or ServiceProtocol.Commands.QueryAntiScan
             or ServiceProtocol.Commands.QueryLan
+            or ServiceProtocol.Commands.ScanLan
             or ServiceProtocol.Commands.QueryDnsSecurity
             or ServiceProtocol.Commands.QueryIpv6Security
             or ServiceProtocol.Commands.QueryConfigIntegrity
@@ -65,6 +66,7 @@ public static class PayloadCatalog
 
         ServiceProtocol.Commands.IdsConfigure or ServiceProtocol.Commands.IdsAck
             or ServiceProtocol.Commands.IdsSuppress or ServiceProtocol.Commands.IdsClear
+            or ServiceProtocol.Commands.IdsBlock
             or ServiceProtocol.Commands.AlertIdsAck or ServiceProtocol.Commands.AlertIdsAckAll
             or ServiceProtocol.Commands.AlertIdsSuppress or ServiceProtocol.Commands.AlertIdsClear
             => typeof(IdsCommand),

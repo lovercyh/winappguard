@@ -1,4 +1,4 @@
-﻿<#
+<#
     WinAppGuard 单文件发布脚本
 
     用法（在项目根目录执行）：
@@ -154,6 +154,11 @@ foreach ($required in @($threatFoxCsv, $threatFoxRules, $threatFoxNotice)) {
 Copy-Item $threatFoxCsv (Join-Path $payloadDir 'threatfox-full.csv')
 Copy-Item $threatFoxRules (Join-Path $payloadDir 'threatfox.rules')
 Copy-Item $threatFoxNotice (Join-Path $payloadDir 'THREATFOX-NOTICE.txt')
+
+# ---- 6.0.4: OUI vendor database (offline) ----
+$ouiCsv = Join-Path $root 'third_party\oui\oui.csv'
+if (-not (Test-Path $ouiCsv)) { throw '6.0.4 missing OUI database: third_party/oui/oui.csv' }
+Copy-Item $ouiCsv (Join-Path $payloadDir 'oui.csv')
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') (Join-Path $payloadDir 'THIRD-PARTY-NOTICES.md')
 
 if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }

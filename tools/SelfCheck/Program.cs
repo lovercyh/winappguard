@@ -2181,6 +2181,58 @@ internal static class Program
             },
         });
 
+        TrySetField(form, "_lanDevices", new List<LanDeviceDto>
+        {
+            new()
+            {
+                Mac = "aa:bb:cc:00:11:22",
+                Ip = "192.168.1.1",
+                Name = "OpenWrt",
+                Vendor = "TP-Link",
+                Source = "scan",
+                Adapter = "以太网",
+                FirstSeenUtc = now.ToUniversalTime().AddDays(-3),
+                LastSeenUtc = now.ToUniversalTime(),
+                Trusted = false,
+            },
+            new()
+            {
+                Mac = "3c:7c:3f:11:22:33",
+                Ip = "192.168.1.23",
+                Name = "DESKTOP-7Q2",
+                Vendor = "Intel Corporate",
+                Source = "scan",
+                Adapter = "以太网",
+                FirstSeenUtc = now.ToUniversalTime().AddDays(-2),
+                LastSeenUtc = now.ToUniversalTime(),
+                Trusted = false,
+            },
+            new()
+            {
+                Mac = "8c:79:f5:44:55:66",
+                Ip = "192.168.1.42",
+                Name = "Living Room TV",
+                Vendor = "Samsung Electronics",
+                Source = "scan",
+                Adapter = "以太网",
+                FirstSeenUtc = now.ToUniversalTime().AddDays(-1),
+                LastSeenUtc = now.ToUniversalTime(),
+                Trusted = false,
+            },
+            new()
+            {
+                Mac = "de:ad:be:ef:00:66",
+                Ip = "192.168.1.66",
+                Name = "未知设备",
+                Vendor = "Espressif",
+                Source = "scan",
+                Adapter = "以太网",
+                FirstSeenUtc = now.ToUniversalTime().AddMinutes(-6),
+                LastSeenUtc = now.ToUniversalTime(),
+                Trusted = false,
+            },
+        });
+
         InvokePrivate(form, "RebuildLanView", null);
 
         // ---- DNS 安全页 ----

@@ -98,6 +98,90 @@ public sealed class LanAnalyzer
         }
     }
 
+    /// <summary>6.0.4: merge scan results into the persisted device inventory.</summary>
+    public void UpsertDevices(IEnumerable<LanDevice> devices, DateTime now)
+    {
+        var changed = false;
+
+        lock (_gate)
+        {
+            foreach (var device in devices)
+            {
+                var mac = device.Mac?.Trim() ?? string.Empty;
+
+                if (mac.Length == 0)
+                {
+                    continue;
+                }
+
+                var existing = _state.Devices.FirstOrDefault(
+                    item => string.Equals(item.Mac, mac, StringComparison.OrdinalIgnoreCase));
+
+                if (existing is null)
+                {
+                    device.Mac = mac;
+                    device.FirstSeenUtc = device.FirstSeenUtc == default ? now : device.FirstSeenUtc;
+                    device.LastSeenUtc = now;
+                    _state.Devices.Add(device);
+                    changed = true;
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(device.Ip))
+                {
+                    existing.Ip = device.Ip;
+                }
+
+                if (!string.IsNullOrWhiteSpace(device.Name))
+                {
+                    existing.Name = device.Name;
+                }
+
+                if (!string.IsNullOrWhiteSpace(device.Vendor))
+                {
+                    existing.Vendor = device.Vendor;
+                }
+
+                if (!string.IsNullOrWhiteSpace(device.Adapter))
+                {
+                    existing.Adapter = device.Adapter;
+                }
+
+                existing.LastSeenUtc = now;
+                changed = true;
+            }
+
+            if (_state.Devices.Count > 512)
+            {
+                var remove = _state.Devices
+                    .OrderBy(item => item.LastSeenUtc)
+                    .Take(_state.Devices.Count - 512)
+                    .ToList();
+
+                foreach (var item in remove)
+                {
+                    _state.Devices.Remove(item);
+                }
+            }
+        }
+
+        if (changed)
+        {
+            StateChanged?.Invoke();
+        }
+    }
+
+    /// <summary>6.0.4: current device inventory snapshot.</summary>
+    public IReadOnlyList<LanDevice> Devices
+    {
+        get { lock (_gate) { return _state.Devices.ToList(); } }
+    }
+
+    public IReadOnlyList<string> TrustedDevices
+    {
+        get { lock (_gate) { return _state.TrustedDevices.ToList(); } }
+    }
+
     public LanSnapshot Snapshot()    {
         lock (_gate)
         {

@@ -86,6 +86,22 @@ public sealed class IdsAlert
     public string Status { get; set; } = "new";
 
     public string DedupKey { get; set; } = string.Empty;
+
+    /// <summary>6.0.4：远端地址（可用于拦截）。</summary>
+    public string? RemoteAddress { get; set; }
+
+    public int RemotePort { get; set; }
+
+    /// <summary>6.0.4：本机地址（连接级拦截用，当前多为空）。</summary>
+    public string? LocalAddress { get; set; }
+
+    public int LocalPort { get; set; }
+
+    /// <summary>6.0.4：TCP / UDP。</summary>
+    public string? Protocol { get; set; }
+
+    /// <summary>6.0.4：拦截目标类型：ip-port / domain / none。</summary>
+    public string EndpointKind { get; set; } = "none";
 }
 
 /// <summary>3.7：网络 ETW 事件里的连接观察（只含元数据）。</summary>
@@ -428,7 +444,11 @@ public sealed class IdsAnalyzer
                 $"connections={times.Count}; mean={mean:0.0}s; jitter={cv:0.00}; avg={averageBytes}B",
                 key,
                 identity.Name,
-                identity.Path));
+                identity.Path,
+                remoteAddress: flow.Remote,
+                remotePort: flow.RemotePort,
+                protocol: flow.Protocol,
+                endpointKind: "ip-port"));
         }
     }
 
@@ -490,7 +510,9 @@ public sealed class IdsAnalyzer
                 group.Key,
                 target,
                 evidence,
-                key));
+                key,
+                remoteAddress: vertical?.Host,
+                endpointKind: vertical is not null ? "ip" : "none"));
         }
     }
 
@@ -609,7 +631,8 @@ public sealed class IdsAnalyzer
                 $"parent={parent}; unique={names.Count}; long={longNames}; nxdomain={nxdomain}/{total}",
                 key,
                 identity.Name,
-                identity.Path));
+                identity.Path,
+                endpointKind: "domain"));
         }
     }
 
@@ -694,7 +717,10 @@ public sealed class IdsAnalyzer
 
     private static IdsAlert CreateAlert(
         string severity, string ruleId, int pid, string target, string evidence, string key,
-        string? processName = null, string? processPath = null)
+        string? processName = null, string? processPath = null,
+        string? remoteAddress = null, int remotePort = 0,
+        string? localAddress = null, int localPort = 0,
+        string? protocol = null, string endpointKind = "none")
     {
         var identity = string.IsNullOrEmpty(processName)
             ? ProcessResolver.Resolve(pid)
@@ -712,6 +738,12 @@ public sealed class IdsAnalyzer
             Target = target,
             Evidence = evidence,
             DedupKey = key,
+            RemoteAddress = remoteAddress,
+            RemotePort = remotePort,
+            LocalAddress = localAddress,
+            LocalPort = localPort,
+            Protocol = protocol,
+            EndpointKind = endpointKind,
         };
     }
 

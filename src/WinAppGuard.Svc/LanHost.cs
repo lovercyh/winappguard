@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
@@ -43,6 +45,12 @@ internal static class LanHost
     private static int _eventCount;
     private static int _dnsEventCount;
     private static int _ipv6EventCount;
+
+    private static readonly TimeSpan ScanTimeout = TimeSpan.FromSeconds(1.2);
+    private static bool _scanning;
+    private static DateTime? _scanStartedUtc;
+    private static DateTime? _scanFinishedUtc;
+    private static string? _scanMessage;
 
     internal static bool Collecting
     {
@@ -101,6 +109,8 @@ internal static class LanHost
         }
 
         var analyzer = new LanAnalyzer(state, DateTime.UtcNow);
+
+        OuiDatabase.Load(Path.Combine(AppContext.BaseDirectory, "oui.csv"));
         var eventStore = new LanEventStore(ServicePaths.LanDirectory);
 
         analyzer.EventObserved = item => OnEvent(item);
@@ -332,6 +342,188 @@ internal static class LanHost
         ServiceLog.Info("WAG-LAN-006", "LAN detection stopped.");
     }
 
+    internal static QueryView Scan(ServiceRequest request)
+    {
+        LanAnalyzer? analyzer;
+
+        lock (Gate)
+        {
+            analyzer = _analyzer;
+
+            if (analyzer is null)
+            {
+                return Error(request, "局域网检测未启动。");
+            }
+
+            if (_scanning)
+            {
+                return new QueryView
+                {
+                    Ok = true,
+                    LanStatus = new LanStatusDto
+                    {
+                        Collecting = _capture?.IsRunning == true,
+                        Scanning = true,
+                        ScanStartedUtc = _scanStartedUtc,
+                        ScanMessage = "扫描正在进行中…",
+                    },
+                };
+            }
+
+            _scanning = true;
+            _scanStartedUtc = DateTime.UtcNow;
+            _scanFinishedUtc = null;
+            _scanMessage = "正在扫描局域网…";
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var adapters = GetScanAdapters();
+                var devices = await LanDeviceScanner.ScanAsync(adapters, ScanTimeout);
+                var now = DateTime.UtcNow;
+
+                analyzer.UpsertDevices(
+                    devices.Select(device => new LanDevice
+                    {
+                        Mac = device.Mac,
+                        Ip = device.Ip,
+                        Name = device.Name,
+                        Vendor = device.Vendor,
+                        Source = "scan",
+                        Adapter = device.Adapter,
+                        FirstSeenUtc = now,
+                        LastSeenUtc = now,
+                    }),
+                    now);
+
+                lock (Gate)
+                {
+                    _scanning = false;
+                    _scanFinishedUtc = now;
+                    _scanMessage = $"扫描完成，发现 {devices.Count} 台设备。";
+                    _dirty = true;
+                }
+
+                ServiceLog.Operation(
+                    "WAG-LAN-049",
+                    $"LAN scan finished: adapters={adapters.Count}, devices={devices.Count}.");
+            }
+            catch (Exception ex)
+            {
+                lock (Gate)
+                {
+                    _scanning = false;
+                    _scanFinishedUtc = DateTime.UtcNow;
+                    _scanMessage = $"扫描失败：{ex.Message}";
+                }
+
+                ServiceLog.Warning("WAG-LAN-050", "LAN scan failed.", ex);
+            }
+        });
+
+        lock (Gate)
+        {
+            return new QueryView
+            {
+                Ok = true,
+                LanStatus = new LanStatusDto
+                {
+                    Collecting = _capture?.IsRunning == true,
+                    Scanning = _scanning,
+                    ScanStartedUtc = _scanStartedUtc,
+                    ScanFinishedUtc = _scanFinishedUtc,
+                    ScanMessage = _scanMessage,
+                },
+            };
+        }
+    }
+
+    private static List<LanScanAdapter> GetScanAdapters()
+    {
+        var adapters = new List<LanScanAdapter>();
+
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            try
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up
+                    || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback
+                        or NetworkInterfaceType.Tunnel)
+                {
+                    continue;
+                }
+
+                if (IsVirtualAdapter(nic))
+                {
+                    continue;
+                }
+
+                var properties = nic.GetIPProperties();
+
+                foreach (var unicast in properties.UnicastAddresses)
+                {
+                    if (unicast.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork
+                        || IPAddress.IsLoopback(unicast.Address))
+                    {
+                        continue;
+                    }
+
+                    adapters.Add(new LanScanAdapter(
+                        nic.Name,
+                        unicast.Address,
+                        PrefixToMask(unicast.PrefixLength)));
+                }
+            }
+            catch (Exception)
+            {
+                // 单个网卡读失败不影响其它网卡。
+            }
+        }
+
+        return adapters;
+    }
+
+    private static bool IsVirtualAdapter(NetworkInterface nic)
+    {
+        var text = $"{nic.Name} {nic.Description}";
+
+        foreach (var marker in new[]
+                 {
+                     "radmin", "vpn", "virtual", "vmware", "hyper-v", "vethernet",
+                     "virtualbox", "loopback", "pseudo", "wsl", "docker", "bluetooth",
+                 })
+        {
+            if (text.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IPAddress PrefixToMask(int prefixLength)
+    {
+        if (prefixLength <= 0)
+        {
+            return IPAddress.Any;
+        }
+
+        var value = prefixLength >= 32
+            ? uint.MaxValue
+            : uint.MaxValue << (32 - prefixLength);
+
+        return new IPAddress(new[]
+        {
+            (byte)(value >> 24),
+            (byte)(value >> 16),
+            (byte)(value >> 8),
+            (byte)value,
+        });
+    }
+
     internal static QueryView Query(ServiceRequest request)
     {
         LanAnalyzer? analyzer;
@@ -414,12 +606,17 @@ internal static class LanHost
                 EventCount = events.Count,
                 BlockedCount = snapshot.Blocks.Count,
                 NpcapVersion = NpcapLocator.GetVersion(),
+                Scanning = _scanning,
+                ScanStartedUtc = _scanStartedUtc,
+                ScanFinishedUtc = _scanFinishedUtc,
+                ScanMessage = _scanMessage,
                 LastError = capture?.LastError,
             },
             LanEvents = events.Select(ToDto).ToList(),
             LanGateways = snapshot.Gateways.Select(ToDto).ToList(),
             LanDhcpServers = snapshot.DhcpServers.Select(ToDto).ToList(),
             LanBlocks = snapshot.Blocks.Select(ToDto).ToList(),
+            LanDevices = BuildDeviceDtos(analyzer),
             LanSettings = ToDto(analyzer.Settings),
             NameResolutionStatus = new NameResolutionStatusDto
             {
@@ -1722,6 +1919,26 @@ internal static class LanHost
         FirstSeenUtc = item.FirstSeenUtc,
         Trusted = item.Trusted,
     };
+
+    private static List<LanDeviceDto> BuildDeviceDtos(LanAnalyzer analyzer)
+    {
+        var trusted = analyzer.TrustedDevices.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return analyzer.Devices
+            .Select(device => new LanDeviceDto
+            {
+                Mac = device.Mac,
+                Ip = device.Ip,
+                Name = device.Name,
+                Vendor = device.Vendor,
+                Source = device.Source,
+                Adapter = device.Adapter,
+                FirstSeenUtc = device.FirstSeenUtc,
+                LastSeenUtc = device.LastSeenUtc,
+                Trusted = trusted.Contains(device.Mac),
+            })
+            .ToList();
+    }
 
     private static LanBlockDto ToDto(LanBlock item) => new()
     {

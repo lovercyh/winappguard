@@ -268,15 +268,13 @@ internal sealed class NetworkDetectionSettingsForm : Form
                      .Where(item => !item.IsLoopback
                                     && item.Type != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
                      .OrderByDescending(item => item.IsUp)
+                     .ThenBy(item => item.IsVirtual)
                      .ThenBy(item => item.DisplayName, StringComparer.CurrentCultureIgnoreCase))
         {
             var status = adapter.IsUp ? string.Empty : Localizer.T("（未连接）");
-            var virtualAdapter = adapter.Description.Contains(
-                    "Virtual", StringComparison.OrdinalIgnoreCase)
-                || adapter.Description.Contains("VMware", StringComparison.OrdinalIgnoreCase)
-                || adapter.Description.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase)
-                    ? Localizer.T("（虚拟网卡）")
-                    : string.Empty;
+            var virtualAdapter = adapter.IsVirtual
+                ? Localizer.T("（虚拟网卡）")
+                : string.Empty;
             var tunnel = adapter.IsTunnel
                 ? Localizer.T("（VPN / 隧道，可能抓不到）")
                 : string.Empty;

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 
 namespace WinAppGuard.Core.Diagnostics.NetworkDetection;
 
@@ -26,6 +27,12 @@ public sealed class NetworkCaptureAdapter
     public bool IsLoopback { get; init; }
 
     public bool IsTunnel { get; init; }
+
+    /// <summary>6.0.2：VPN / 虚拟机 / 隧道类虚拟网卡。</summary>
+    public bool IsVirtual { get; init; }
+
+    /// <summary>6.0.2：至少有一个可用的 IPv4 地址（非回环、非 169.254）。</summary>
+    public bool HasUsableAddress { get; init; }
 
     public string DisplayName =>
         !string.IsNullOrWhiteSpace(Name)
@@ -98,6 +105,8 @@ public static class NetworkCaptureDevices
                     HasGateway = hasGateway,
                     IsLoopback = nic.NetworkInterfaceType == NetworkInterfaceType.Loopback,
                     IsTunnel = nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel,
+                    IsVirtual = IsVirtualAdapter(nic.Name, nic.Description),
+                    HasUsableAddress = HasUsableAddress(nic),
                 });
             }
             catch (Exception)
@@ -174,10 +183,16 @@ public static class NetworkCaptureDevices
                               && adapter.Type != NetworkInterfaceType.Tunnel)
             .ToList();
 
-        var selected =
-            candidates.FirstOrDefault(adapter => adapter.IsUp && IsCaptureType(adapter.Type) && adapter.HasGateway)
-            ?? candidates.FirstOrDefault(adapter => adapter.IsUp && IsCaptureType(adapter.Type))
-            ?? candidates.FirstOrDefault(adapter => adapter.IsUp);
+        var up = candidates.Where(adapter => adapter.IsUp).ToList();
+        var pool = up.Count > 0 ? up : candidates;
+
+        // 6.0.2：按“是否物理网卡、是否有网关/可用地址、是否以太网”排序。
+        // 之前直接用枚举顺序，Radmin VPN 之类排在前面的虚拟网卡会被选中。
+        var selected = pool
+            .OrderByDescending(CaptureScore)
+            .ThenBy(adapter => CaptureTypeRank(adapter.Type))
+            .ThenBy(adapter => adapter.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .FirstOrDefault();
 
         return selected is null
             ? new NetworkCaptureResolution
@@ -193,6 +208,124 @@ public static class NetworkCaptureDevices
                 Reason = reason,
             };
     }
+
+    /// <summary>
+    /// 6.0.2：自动选择的优先级分数。
+    /// 物理网卡、已连接、有网关、有可用地址的得分最高；
+    /// 虚拟网卡（VPN/虚拟机）在同等条件下始终排在物理网卡之后。
+    /// </summary>
+    private static int CaptureScore(NetworkCaptureAdapter adapter)
+    {
+        var score = 0;
+
+        if (adapter.IsUp)
+        {
+            score += 100;
+        }
+
+        if (IsCaptureType(adapter.Type))
+        {
+            score += 40;
+        }
+
+        if (adapter.HasGateway)
+        {
+            score += 30;
+        }
+
+        if (!adapter.IsVirtual)
+        {
+            score += 40;
+        }
+
+        if (adapter.HasUsableAddress)
+        {
+            score += 30;
+        }
+
+        return score;
+    }
+
+    private static int CaptureTypeRank(NetworkInterfaceType type) => type switch
+    {
+        NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet => 0,
+        NetworkInterfaceType.Wireless80211 => 1,
+        _ => 2,
+    };
+
+    private static bool IsVirtualAdapter(string name, string description)
+    {
+        var text = $"{name} {description}";
+
+        foreach (var marker in VirtualAdapterMarkers)
+        {
+            if (text.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasUsableAddress(NetworkInterface nic)
+    {
+        try
+        {
+            foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+            {
+                var address = unicast.Address;
+
+                if (address.AddressFamily != AddressFamily.InterNetwork
+                    || IPAddress.IsLoopback(address))
+                {
+                    continue;
+                }
+
+                var bytes = address.GetAddressBytes();
+
+                // 169.254.x.x 是链路本地地址，说明没有真正拿到 DHCP。
+                if (bytes[0] == 169 && bytes[1] == 254)
+                {
+                    continue;
+                }
+
+                return true;
+            }
+        }
+        catch (Exception)
+        {
+            // 读地址失败时按没有可用地址处理。
+        }
+
+        return false;
+    }
+
+    private static readonly string[] VirtualAdapterMarkers =
+    {
+        "radmin",
+        "vpn",
+        "tap-windows",
+        "tap adapter",
+        "tun/tap",
+        "wireguard",
+        "openvpn",
+        "tailscale",
+        "zerotier",
+        "hamachi",
+        "softether",
+        "virtualbox",
+        "vmware",
+        "hyper-v",
+        "vethernet",
+        "virtual ethernet",
+        "virtual adapter",
+        "loopback",
+        "pseudo",
+        "docker",
+        "wsl",
+        "bluetooth",
+    };
 
     private static bool IsCaptureType(NetworkInterfaceType type)
         => type is NetworkInterfaceType.Ethernet

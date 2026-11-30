@@ -14,6 +14,15 @@
 >     断言清单（「已完成并可断言的部分」）、"尚未发布"这类当时的状态描述。
 >     断言数字请只写在 `docs/测试用例.md` 里。
 
+## [6.2.1] - 2026-11-30
+
+> 6.2.1：修复 ThreatFox URL 型 IOC 把共享平台整站误判为恶意域名的问题。
+
+### 修复
+
+- ThreatFox 的 URL 型 IOC 不再把 GitHub、GitLab、jsDelivr、Steam、Telegram、Pastebin、Discord 等共享平台的主机名当作恶意域名，避免 `github.com` / `api.github.com` / `ssh.github.com` 被误报为 C2。
+- 同步更新 Suricata 域名数据集与进程内 IOC 白名单；已存在的历史告警不受影响。
+
 ## [6.2.0] - 2026-11-29
 
 > 6.2：ThreatFox 规则改为 Suricata dataset，大幅降低内存占用。

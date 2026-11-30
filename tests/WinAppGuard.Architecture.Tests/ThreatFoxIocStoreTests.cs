@@ -36,6 +36,17 @@ public sealed class ThreatFoxIocStoreTests
             Assert.True(
                 stopwatch.Elapsed < TimeSpan.FromSeconds(30),
                 $"load took {stopwatch.Elapsed}");
+
+            // 真实快照里 github.com 只作为 url IOC 出现，不能再命中它的任何子域。
+            var now = DateTime.UtcNow;
+
+            ThreatFoxIocStore.ObserveDns(new NetworkDnsObservation(
+                now, 4242, "github.com", "NOERROR"));
+            ThreatFoxIocStore.ObserveDns(new NetworkDnsObservation(
+                now, 4242, "api.github.com", "NOERROR"));
+            ThreatFoxIocStore.ObserveDns(new NetworkDnsObservation(
+                now, 4242, "ssh.github.com", "NOERROR"));
+            Assert.Empty(ThreatFoxIocStore.Drain());
         }
         finally
         {
@@ -62,6 +73,7 @@ public sealed class ThreatFoxIocStoreTests
                 "\"2026-11-28 13:05:04\", \"1004\", \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"sha256_hash\", \"payload\", \"win.remcos\", \"None\", \"Remcos\", \"\", \"100\", \"True\", \"None\", \"remcos\", \"1\", \"anonymous\"",
                 "\"2026-11-28 13:05:03\", \"1005\", \"198.51.100.7:80\", \"ip:port\", \"botnet_cc\", \"win.mirai\", \"None\", \"Mirai\", \"\", \"50\", \"True\", \"None\", \"mirai\", \"1\", \"anonymous\"",
                 "\"2026-11-28 13:05:02\", \"1006\", \"update.microsoft.com\", \"domain\", \"botnet_cc\", \"win.fake\", \"None\", \"Fake\", \"\", \"100\", \"True\", \"None\", \"fake\", \"1\", \"anonymous\"",
+                "\"2026-11-28 13:05:01\", \"1007\", \"https://github.com/attacker/repo\", \"url\", \"botnet_cc\", \"unknown\", \"None\", \"Unknown malware\", \"\", \"100\", \"False\", \"None\", \"c2\", \"0\", \"tester\"",
                 string.Empty,
             }));
 
@@ -72,7 +84,7 @@ public sealed class ThreatFoxIocStoreTests
             Assert.Equal(75, snapshot.MinConfidence);
             Assert.Equal(new DateTime(2026, 11, 28, 13, 5, 7, DateTimeKind.Utc), snapshot.SourceUtc);
             Assert.Equal(1, snapshot.IpCount);      // 203.0.113.10 only; 198.51.100.7 is 50%
-            Assert.Equal(2, snapshot.DomainCount);  // evil.example.com + cdn.evil.example.com (url)
+            Assert.Equal(2, snapshot.DomainCount);  // evil.example.com + cdn.evil.example.com (url); github.com url host skipped
             Assert.Equal(1, snapshot.HashCount);    // allowlisted domain dropped
 
             var now = DateTime.UtcNow;
@@ -87,6 +99,10 @@ public sealed class ThreatFoxIocStoreTests
                 now, 4242, "sub.evil.example.com", "NOERROR"));
             ThreatFoxIocStore.ObserveDns(new NetworkDnsObservation(
                 now, 4242, "update.microsoft.com", "NOERROR"));
+            ThreatFoxIocStore.ObserveDns(new NetworkDnsObservation(
+                now, 4242, "api.github.com", "NOERROR"));
+            ThreatFoxIocStore.ObserveDns(new NetworkDnsObservation(
+                now, 4242, "ssh.github.com", "NOERROR"));
 
             var hits = ThreatFoxIocStore.Drain();
 
@@ -104,6 +120,7 @@ public sealed class ThreatFoxIocStoreTests
                                         && hit.Malware == "AsyncRAT");
             Assert.DoesNotContain(hits, hit => hit.Target.Contains("198.51.100.7"));
             Assert.DoesNotContain(hits, hit => hit.Target.Contains("microsoft.com"));
+            Assert.DoesNotContain(hits, hit => hit.Target.Contains("github.com"));
 
             Assert.True(ThreatFoxIocStore.ContainsHash(
                 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));

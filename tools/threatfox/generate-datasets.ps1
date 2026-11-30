@@ -35,7 +35,19 @@ $allowlist = @(
     "mzstatic.com", "google.com", "gstatic.com", "googleapis.com", "gvt1.com",
     "gvt2.com", "mozilla.org", "mozilla.net", "digicert.com", "letsencrypt.org",
     "globalsign.com", "sectigo.com", "verisign.com", "symantec.com",
-    "adobe.com", "java.com"
+    "adobe.com", "java.com",
+    # 共享平台：URL 型 IOC 只代表某个路径，不能把整个主机当成恶意域名。
+    # 与 ThreatFoxIocStore.AllowlistedSuffixes 保持一致。
+    "github.com", "githubusercontent.com", "github.io",
+    "gitlab.com", "bitbucket.org", "gitee.com", "sourceforge.net",
+    "jsdelivr.net", "unpkg.com", "npmjs.com", "pypi.org", "pythonhosted.org",
+    "nuget.org", "crates.io", "docker.io", "ghcr.io",
+    "t.me", "telegram.me", "telegram.org",
+    "pastebin.com",
+    "discord.com", "discordapp.com", "discord.gg",
+    "steamcommunity.com", "steampowered.com", "steamstatic.com",
+    "dropbox.com", "dropboxusercontent.com", "mediafire.com", "mega.nz", "1drv.ms",
+    "bit.ly", "tinyurl.com"
 )
 
 function Test-Allowlisted([string]$domain) {

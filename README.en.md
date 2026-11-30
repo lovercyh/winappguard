@@ -11,7 +11,7 @@
 WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a program list, it shows the
 **TCP connections that are online right now** — start from “which program is online”, end at “blocked”.
 
-> **Current release: 6.2.1**
+> **Current release: 6.2.2**
 >
 > - **Process context & profiles**: Kernel-Process ETW on by default, PID + start-time attribution with PID reuse; per-program alert count, EWMA, cold start, service instance and LOLBin, metadata only.
 > - **ThreatFox & confidence**: bundled ThreatFox snapshot matched on IPs, domains and hashes; Suricata uses datasets instead of per-indicator rules (curated profile ~430 MB); alerts show 0–100 confidence and can be filtered.

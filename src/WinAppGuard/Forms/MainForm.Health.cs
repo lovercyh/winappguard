@@ -104,7 +104,6 @@ public sealed partial class MainForm
         _moduleHealthLabel.Text = string.Join(
             Environment.NewLine,
             modules.OrderBy(item => item.Order).Select(item =>
-                $"{item.Name,-24} {item.State,-10} {item.Detail}"
-                + (string.IsNullOrWhiteSpace(item.LastError) ? string.Empty : $"  [{item.LastError}]")));
+                ModuleHealthText.FormatLine(item.Name, item.State, item.Detail, item.LastError)));
     }
 }

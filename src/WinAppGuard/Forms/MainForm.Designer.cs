@@ -55,6 +55,7 @@ partial class MainForm
     private ToolStripMenuItem _menuAllow = null!;
     private ToolStripSeparator _menuSeparator = null!;
     private ToolStripMenuItem _menuCopyPath = null!;
+    private ToolStripMenuItem _menuOpenFolder = null!;
     private ToolStripMenuItem _menuWhitelistAdd = null!;
     private ToolStripMenuItem _menuWhitelistRemove = null!;
 
@@ -229,6 +230,7 @@ partial class MainForm
         _menuAllow = new ToolStripMenuItem();
         _menuSeparator = new ToolStripSeparator();
         _menuCopyPath = new ToolStripMenuItem();
+        _menuOpenFolder = new ToolStripMenuItem();
         _menuWhitelistAdd = new ToolStripMenuItem();
         _menuWhitelistRemove = new ToolStripMenuItem();
         _rulesNoticeLabel = new Label();
@@ -655,7 +657,7 @@ partial class MainForm
         _tabConnections.Controls.Add(_toolPanel);
 
         // ---------- 右键菜单 ----------
-        _gridContextMenu.Items.AddRange(new ToolStripItem[] { _menuBlock, _menuAllow, _menuWhitelistAdd, _menuWhitelistRemove, _menuSeparator, _menuCopyPath });
+        _gridContextMenu.Items.AddRange(new ToolStripItem[] { _menuBlock, _menuAllow, _menuWhitelistAdd, _menuWhitelistRemove, _menuSeparator, _menuCopyPath, _menuOpenFolder });
         _gridContextMenu.Name = "_gridContextMenu";
         _gridContextMenu.Size = new Size(220, 120);
 
@@ -686,6 +688,11 @@ partial class MainForm
         _menuCopyPath.Size = new Size(219, 22);
         _menuCopyPath.Text = "复制程序路径";
         _menuCopyPath.Click += OnCopyPathClick;
+
+        _menuOpenFolder.Name = "_menuOpenFolder";
+        _menuOpenFolder.Size = new Size(219, 22);
+        _menuOpenFolder.Text = "在文件夹打开";
+        _menuOpenFolder.Click += OnOpenContainingFolderClick;
 
         // ==================================================================
         // 页二：规则（本工具建的防火墙规则 —— 阻止规则和允许规则都在这里）

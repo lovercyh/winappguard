@@ -289,20 +289,7 @@ public sealed partial class MainForm
             return;
         }
 
-        var text = string.Join(
-            "\t",
-            grid.CurrentRow.Cells
-                .Cast<DataGridViewCell>()
-                .Select(cell => cell.FormattedValue?.ToString() ?? string.Empty));
-
-        try
-        {
-            Clipboard.SetText(text);
-        }
-        catch (Exception)
-        {
-            // 剪贴板被别的程序占用时静默失败，不值得打断用户。
-        }
+        CopyGridRowToClipboard(grid);
     }
 
     private static TableExportColumn Column(string key, string header)

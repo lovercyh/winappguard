@@ -367,6 +367,7 @@ public partial class MainForm : Form
         SetupConnectionGrid();
         SetupRulesGrid();
         SetupWhitelistGrid();
+        InitializeRuleContextMenus();
         InitializeAuditPage();
         InitializeFirstSeenProgramsPage();
         InitializeDnsPage();
@@ -3152,6 +3153,7 @@ public partial class MainForm : Form
         _menuBlock.Enabled = canBlock;
         _menuAllow.Enabled = canAllow;
         _menuCopyPath.Enabled = hasPath;
+        _menuOpenFolder.Enabled = hasPath && CanOpenContainingFolder(item!.ProcessPath);
 
         // 白名单按钮/菜单项：文字跟着选中行走，两个菜单项按状态各自启用。
         // 服务不可用时白名单也是只读（写操作全部走服务）。

@@ -53,6 +53,20 @@ public sealed class FileReputationTests
     }
 
     [Fact]
+    public async Task YaraifyMapsNoResultsToNoRecord()
+    {
+        // YARAify 对未知哈希实际返回 no_results（不是文档里的 hash_not_found）。
+        // 这必须视为“无记录”，否则会被误报成“查询暂时不可用”。
+        using var client = new YaraifyClient(new FakeHandler((_, _) => Json(
+            HttpStatusCode.OK,
+            """{"query_status":"no_results"}""")));
+
+        var result = await client.LookupAsync(new string('b', 64), "key");
+
+        Assert.Equal(AbuseChLookupStatus.NoRecord, result.Status);
+    }
+
+    [Fact]
     public async Task MalwareBazaarParsesReport()
     {
         var hash = new string('c', 64);

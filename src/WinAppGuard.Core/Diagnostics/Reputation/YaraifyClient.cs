@@ -144,7 +144,9 @@ public sealed class YaraifyClient : IDisposable
 
         var status = GetString(root, "query_status");
 
-        if (status is not null && status.Contains("not_found", StringComparison.OrdinalIgnoreCase))
+        if (status is not null
+            && (status.Contains("not_found", StringComparison.OrdinalIgnoreCase)
+                || status.Contains("no_result", StringComparison.OrdinalIgnoreCase)))
         {
             return new YaraifyLookupResult(
                 AbuseChLookupStatus.NoRecord,

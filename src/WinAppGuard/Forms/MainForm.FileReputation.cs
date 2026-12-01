@@ -330,13 +330,30 @@ public sealed partial class MainForm
                     && (result.MalwareBazaar is null
                         || result.MalwareBazaar.Status == AbuseChLookupStatus.NoRecord))
                 {
-                    summary = "abuse.ch 没有这个文件的记录（未知不等于安全）。";
+                    summary = "abuse.ch 没有这个文件的记录（未知不等于安全）。\n" +
+                              "abuse.ch 收录的是恶意软件；\n" +
+                              "不在 abuse.ch 的恶意软件库里，并不代表是安全的。";
                 }
                 else if (verdict == FileReputationVerdict.Unknown
                          && (result.Yaraify?.Status == AbuseChLookupStatus.Unavailable
                              || result.MalwareBazaar?.Status == AbuseChLookupStatus.Unavailable))
                 {
-                    summary = "abuse.ch 查询暂时不可用（未知不等于安全）。";
+                    var errors = new List<string>();
+
+                    if (result.Yaraify?.Status == AbuseChLookupStatus.Unavailable)
+                    {
+                        errors.Add(result.Yaraify.Error ?? "YARAify 暂时不可用。");
+                    }
+
+                    if (result.MalwareBazaar?.Status == AbuseChLookupStatus.Unavailable)
+                    {
+                        errors.Add(result.MalwareBazaar.Error ?? "MalwareBazaar 暂时不可用。");
+                    }
+
+                    summary = "abuse.ch " + string.Join("；", errors) + "（未知不等于安全）。";
+
+                    // 只记录状态/异常文本，不记录哈希或路径，避免把“文件与网络”关联落盘。
+                    LocalLog.Warning("abuse.ch 查询不可用：" + string.Join("；", errors));
                 }
 
                 var remote = new RemoteReputation(

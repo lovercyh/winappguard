@@ -105,6 +105,7 @@ public sealed partial class MainForm
         AddColumn(_connectionSummaryGrid, "总计", nameof(ConnectionSummaryItem.TrafficTotalText), 65, sortable: true);
         AddColumn(_connectionSummaryGrid, "阻止状态", nameof(ConnectionSummaryItem.BlockStateText), 70);
         AddColumn(_connectionSummaryGrid, "放行", nameof(ConnectionSummaryItem.WhitelistText), 110);
+        AddColumn(_connectionSummaryGrid, "信誉", nameof(ConnectionSummaryItem.ReputationText), 64);
         AddColumn(_connectionSummaryGrid, "数字签名", nameof(ConnectionSummaryItem.SignatureText), 110);
         AddColumn(_connectionSummaryGrid, "程序路径", nameof(ConnectionSummaryItem.ProcessPathText), 220, fill: true, minWidth: 160);
 

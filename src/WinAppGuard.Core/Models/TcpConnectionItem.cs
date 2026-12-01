@@ -263,7 +263,8 @@ public sealed class TcpConnectionItem
                     FileReputationVerdict.Suspicious => Localizer.T("可疑"),
                     FileReputationVerdict.LowConfidence => Localizer.T("可疑"),
                     FileReputationVerdict.Unavailable => Localizer.T("查询失败"),
-                    _ => Localizer.T("未知"),
+                    FileReputationVerdict.NoDetection => Localizer.T("未检出"),
+                    _ => Localizer.T("未记录"),
                 };
             }
 
@@ -272,7 +273,7 @@ public sealed class TcpConnectionItem
                 return Localizer.T("无法读取");
             }
 
-            return string.IsNullOrEmpty(Sha256) ? "—" : Localizer.T("未知");
+            return string.IsNullOrEmpty(Sha256) ? "—" : Localizer.T("未记录");
         }
     }
 

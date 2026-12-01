@@ -62,6 +62,18 @@ public sealed class TcpConnectionItem
     /// <summary>6.3：本地哈希库命中（ThreatFox / Gen Threat Labs）。</summary>
     public HashMatch? LocalReputation { get; set; }
 
+    /// <summary>6.4：abuse.ch 自动查询的结论。</summary>
+    public FileReputationVerdict? RemoteVerdict { get; set; }
+
+    /// <summary>6.4：abuse.ch 自动查询的摘要。</summary>
+    public string? RemoteSummary { get; set; }
+
+    /// <summary>6.4：YARAify 结果（用于对话框）。</summary>
+    public YaraifySummary? RemoteYaraify { get; set; }
+
+    /// <summary>6.4：MalwareBazaar 结果（用于对话框）。</summary>
+    public MalwareBazaarSummary? RemoteMalwareBazaar { get; set; }
+
     /// <summary>6.3：信誉检查进行中。</summary>
     public bool IsReputationChecking { get; set; }
 
@@ -208,6 +220,15 @@ public sealed class TcpConnectionItem
     public string SignatureTooltip => Signature.Detail;
 
     /// <summary>
+    /// 6.4：本地或外部情报是否已经给出恶意/可疑结论。
+    /// 用于把整行标成醒目的红色；查询失败/未知/无记录都不算。
+    /// </summary>
+    public bool HasMaliciousReputation
+        => LocalReputation is not null
+           || RemoteVerdict is FileReputationVerdict.KnownMalicious
+               or FileReputationVerdict.Suspicious;
+
+    /// <summary>
     /// 6.3：文件信誉列的短文本。
     ///
     /// “已知恶意”只代表本地哈希库命中，不代表签名结论；
@@ -231,7 +252,19 @@ public sealed class TcpConnectionItem
 
             if (IsReputationChecking)
             {
-                return Localizer.T("检查中…");
+                return Localizer.T("正在查询");
+            }
+
+            if (RemoteVerdict is { } remote)
+            {
+                return remote switch
+                {
+                    FileReputationVerdict.KnownMalicious => Localizer.T("已知恶意"),
+                    FileReputationVerdict.Suspicious => Localizer.T("可疑"),
+                    FileReputationVerdict.LowConfidence => Localizer.T("可疑"),
+                    FileReputationVerdict.Unavailable => Localizer.T("查询失败"),
+                    _ => Localizer.T("未知"),
+                };
             }
 
             if (!string.IsNullOrEmpty(ReputationError))
@@ -248,6 +281,10 @@ public sealed class TcpConnectionItem
     {
         get
         {
+            var remoteText = string.IsNullOrWhiteSpace(RemoteSummary)
+                ? string.Empty
+                : "\n" + RemoteSummary;
+
             if (LocalReputation is { } match)
             {
                 var source = match.Source == "gen" ? "Gen Threat Labs" : "ThreatFox";
@@ -255,18 +292,18 @@ public sealed class TcpConnectionItem
                 if (Localizer.IsEnglish)
                 {
                     return $"Source: {source}\nFamily: {match.Family}\nType: {match.ThreatType}\n"
-                           + $"Confidence: {match.Confidence}%\nSHA256: {match.Sha256}";
+                           + $"Confidence: {match.Confidence}%\nSHA256: {match.Sha256}" + remoteText;
                 }
 
                 return $"来源：{source}\n家族：{match.Family}\n类型：{match.ThreatType}\n"
-                       + $"置信度：{match.Confidence}%\nSHA256：{match.Sha256}";
+                       + $"置信度：{match.Confidence}%\nSHA256：{match.Sha256}" + remoteText;
             }
 
             if (!string.IsNullOrEmpty(Sha256))
             {
-                return Localizer.IsEnglish
+                return (Localizer.IsEnglish
                     ? $"SHA256: {Sha256}\nNo local match (unknown is not safe)."
-                    : $"SHA256：{Sha256}\n本地库没有记录（未知不等于安全）。";
+                    : $"SHA256：{Sha256}\n本地库没有记录（未知不等于安全）。") + remoteText;
             }
 
             return ReputationError ?? string.Empty;

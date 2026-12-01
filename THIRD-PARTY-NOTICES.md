@@ -58,8 +58,16 @@ WinAppGuard 5.0 整体按 **GNU General Public License v2.0** 发布，见根目
   - https://abuse.ch/terms-of-use/
 - 说明：内置 key 会进入公开二进制并可被提取；建议用户使用自己的 Auth-Key。
 
-## IEEE OUI（厂商前缀表）
+## Microsoft.Data.Sqlite / SQLitePCLRaw / SQLite
 
+- 用途：6.4 起本地文件信誉缓存（`%LOCALAPPDATA%\WinAppGuard\reputation-cache.db`）
+- Microsoft.Data.Sqlite：https://github.com/dotnet/efcore ，许可证 MIT
+- SQLitePCLRaw：https://github.com/ericsink/SQLitePCL.raw ，许可证 Apache-2.0
+- SQLite：https://sqlite.org/ ，Public Domain
+- 随包方式：原生 `e_sqlite3.dll` 通过 .NET 单文件发布内置，用户无需安装 SQLite 或数据库服务
+- 说明：只使用嵌入式数据库文件，不启动后台服务，不需要管理员安装
+
+## IEEE OUI（厂商前缀表）
 - 来源：https://standards-oui.ieee.org/oui/oui.csv（MA-L 公开注册表）
 - 随包文件：`oui.csv`
 - 用途：局域网设备扫描时离线显示厂商名，不联网查询。

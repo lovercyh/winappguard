@@ -257,8 +257,8 @@ internal sealed class FileReputationSettingsForm : Form
         {
             Text = Localizer.T(
                 "abuse.ch 社区 API 按 fair use 使用：没有固定配额，但高频请求可能被限制。\n" +
-                "只发送 SHA256，不上传文件；Auth-Key 使用当前 Windows 用户的 DPAPI 加密保存。\n" +
-                "如果构建内置了 key，用户自己的 key 会覆盖它；内置 key 可以从二进制中提取，建议自备 key。"),
+                "只发送 SHA256，不上传文件；默认只自动查询「联网连接」页当前可见、本地库未命中的 exe，最多 10 次/分钟。\n" +
+                "Auth-Key 使用当前 Windows 用户的 DPAPI 加密保存；如果构建内置了 key，用户自己的 key 会覆盖它；内置 key 可以从二进制中提取，建议自备 key。"),
             AutoSize = true,
             MaximumSize = new Size(590, 0),
             ForeColor = SystemColors.GrayText,
@@ -504,7 +504,7 @@ internal sealed class FileReputationSettingsForm : Form
                 this,
                 Localizer.T(
                     "abuse.ch 查询会把文件 SHA256 发送到 YARAify / MalwareBazaar。\n\n" +
-                    "不会上传文件，不会发送路径、进程名或用户名；只有你点击「查询 abuse.ch」时才会联网。\n\n" +
+                    "不会上传文件，不会发送路径、进程名或用户名。开启后，联网连接页当前可见、本地库未命中的 exe 会自动查询（最多 10 次/分钟），也可以在对话框里手动点击「查询 abuse.ch」。\n\n" +
                     "abuse.ch 社区 API 按 fair use 使用，没有固定配额；高频请求可能被限制。\n" +
                     "如果使用构建内置的 key，该 key 可以从二进制中提取，建议填入自己的 Auth-Key。"),
                 AppConstants.AppName,

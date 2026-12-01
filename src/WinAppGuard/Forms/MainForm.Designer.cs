@@ -1291,7 +1291,7 @@ partial class MainForm
             "· VirusTotal 文件信誉（默认关闭，「文件信誉…」里可开）：只把文件 SHA256 发到 virustotal.com，" +
             "不上传文件；只有你点击「查询 VirusTotal」时才发。\r\n" +
             "· abuse.ch 文件信誉（默认开启，「文件信誉…」里可关）：只把文件 SHA256 发到 yaraify-api.abuse.ch / " +
-            "mb-api.abuse.ch，不上传文件；只有你点击「查询 abuse.ch」时才发。\r\n" +
+            "mb-api.abuse.ch，不上传文件；联网连接页当前可见、本地库未命中的 exe 会自动查询（最多 10 次/分钟），也可在对话框手动查询。\r\n" +
             "五处都关掉之后不再产生任何网络流量；日志只写在本机下面这个目录里，不会发送到任何地方：";
 
         _privacyBottomPanel.Dock = DockStyle.Bottom;

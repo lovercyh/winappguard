@@ -7,6 +7,7 @@ using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
 using WinAppGuard.Core.Diagnostics;
 using WinAppGuard.Core.ProtectedMode;
+using WinAppGuard.Diagnostics.Reputation;
 using WinAppGuard.Localization;
 using WinAppGuard.Models;
 
@@ -57,6 +58,12 @@ public partial class MainForm : Form
 
     /// <summary>已被本工具阻止的行底色。蓝色表示「你的操作」，不是风险。</summary>
     private static readonly Color BlockedRowColor = Color.FromArgb(221, 234, 251);
+
+    /// <summary>
+    /// 6.4：文件信誉命中恶意样本时的整行底色。
+    /// 比签名问题更醒目，优先级也更高 —— 本地库、MalwareBazaar 或 YARAify 任一报毒都算。
+    /// </summary>
+    private static readonly Color MaliciousReputationRowColor = Color.FromArgb(255, 128, 128);
 
     /// <summary>
     /// 本次启动是否由「开机自启」拉起（命令行带 --autostart）。
@@ -1884,10 +1891,7 @@ public partial class MainForm : Form
             }
 
             var background = GetRowColor(item);
-            if (background is { } color)
-            {
-                row.DefaultCellStyle.BackColor = color;
-            }
+            row.DefaultCellStyle.BackColor = background ?? Color.Empty;
 
             // 签名列只显示短名字，完整结论（含签名来源和错误码）放悬停提示里。
             if (signatureColumnIndex >= 0 && !string.IsNullOrEmpty(item.SignatureTooltip))
@@ -1946,6 +1950,14 @@ public partial class MainForm : Form
     /// <summary>按优先级决定一行的底色；不需要特殊着色时返回 null。</summary>
     private static Color? GetRowColor(TcpConnectionItem item)
     {
+        // 6.4：文件信誉命中恶意样本时，整行最优先标红。
+        // MalwareBazaar / YARAify 任一报毒，或本地哈希库命中，都走这里；
+        // 签名问题、未签名、已阻止都让位给这条更严重的信息。
+        if (item.HasMaliciousReputation)
+        {
+            return MaliciousReputationRowColor;
+        }
+
         switch (item.Signature.State)
         {
             case SignatureState.Tampered:
@@ -3273,6 +3285,9 @@ public partial class MainForm : Form
             _scannedConnections.Clear();
             _scannedConnections.AddRange(connections);
             RebuildView();
+
+            // 6.4：当前可见、本地未命中的 exe 进入 abuse.ch 自动查询队列。
+            QueueReputationsForVisibleConnections();
 
             _lastScanTime = DateTime.Now;
 
@@ -4874,6 +4889,12 @@ public partial class MainForm : Form
         RebuildView();
         RebindGrid(selectedKey);
         UpdateSummary();
+
+        // 6.4：过滤后新露出来的 exe 补进信誉队列（内部按 SHA256 去重）。
+        if (QueueReputationsForVisibleConnections())
+        {
+            RebindGrid(CaptureSelection());
+        }
 
         // 过滤后新露出来的地址可能还没查过归属，补一次请求（内部会去重，不会重复查）。
         RequestOwnershipForVisibleConnections();

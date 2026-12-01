@@ -11,8 +11,9 @@
 WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a program list, it shows the
 **TCP connections that are online right now** — start from “which program is online”, end at “blocked”.
 
-> **Current release: 6.3.0**
+> **Current release: 6.4.0**
 >
+> - **File reputation**: local SHA256 database plus automatic abuse.ch lookups for visible executables on the connections page (10 requests/min, local SQLite cache, queued rows show “Querying…”); VirusTotal stays manual-only.
 > - **Process context & profiles**: Kernel-Process ETW on by default, PID + start-time attribution with PID reuse; per-program alert count, EWMA, cold start, service instance and LOLBin, metadata only.
 > - **ThreatFox & confidence**: bundled ThreatFox snapshot matched on IPs, domains and hashes; Suricata uses datasets instead of per-indicator rules (curated profile ~430 MB); alerts show 0–100 confidence and can be filtered.
 > - **Manual IDS blocking**: block the remote endpoint (IP:port / domain resolved to IPs) or the program; program blocks appear on the blocklist with permanent / 30 min / 2 h / next boot.
@@ -78,7 +79,7 @@ WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a p
 - ❌ Anti-port-scan reads inbound TCP SYN headers only; DNS security only sees IPv4 UDP 53; IPv6 neighbour detection
   alerts by default and NDP is not blocked.
 - ❌ It does **not** block critical system processes (`lsass.exe`, `svchost.exe`, itself, …).
-- ⚠️ It **does use the network** for five explicit purposes (VirusTotal is off by default; abuse.ch file reputation is on by default but only queries when you click); no telemetry, statistics or update checks. See below.
+- ⚠️ It **does use the network** for five explicit purposes (VirusTotal is off by default; abuse.ch file reputation is on by default and automatically queries visible executables, or you can query manually); no telemetry, statistics or update checks. See below.
 
 ## Network and privacy
 
@@ -96,7 +97,8 @@ All are switchable in the UI:
 With all five off, the program generates **no network traffic**. The IP lookup never sends process names, paths, PIDs or
 ports; LAN, loopback and link-local addresses are filtered before sending. A one-time notice is shown on first run.
 
-abuse.ch uses the built-in Auth-Key or your own; a SHA256 is sent only when you click “Query abuse.ch”.
+abuse.ch uses the built-in Auth-Key or your own; visible executables on the connections page that miss the
+local hash database are queried automatically (max 10 requests/min), or you can click “Query abuse.ch” in the dialog.
 VirusTotal sends a SHA256 only after you enter your own API key, enable the feature and click “Query VirusTotal”.
 Neither sends paths, process names or user names, and neither uploads files.
 

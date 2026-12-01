@@ -4,11 +4,10 @@ using System.Text.Json.Serialization;
 namespace WinAppGuard.Diagnostics.Reputation;
 
 /// <summary>
-/// 6.3：VirusTotal 查询的缓存与限流。
+/// 6.4：VirusTotal 查询的缓存与限流。
 ///
-/// 公开 API 限制：4 请求/分钟、500 请求/天。这里用串行化 + 内存/磁盘缓存，
-/// 保证同一进程不会因为用户连续点击而超限。磁盘缓存只保存 SHA256 和 VT 摘要，
-/// 不保存路径或进程信息。
+/// 只查哈希，不上传文件；缓存由 IReputationCache（生产为 SQLite）负责。
+/// 公共 API 限制：4 请求/分钟、500 请求/天。
 /// </summary>
 public sealed class VirusTotalQueryService : IDisposable
 {
@@ -24,9 +23,8 @@ public sealed class VirusTotalQueryService : IDisposable
     private readonly VirusTotalClient _client;
     private readonly bool _ownsClient;
     private readonly Func<DateTime> _now;
-    private readonly string? _cacheDirectory;
+    private readonly IReputationCache _cache;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<DateTime> _requests = new();
 
     private DateTime _day;
@@ -35,25 +33,16 @@ public sealed class VirusTotalQueryService : IDisposable
     public VirusTotalQueryService(
         VirusTotalClient? client = null,
         Func<DateTime>? now = null,
-        string? cacheDirectory = null)
+        IReputationCache? cache = null)
     {
         _client = client ?? new VirusTotalClient();
         _ownsClient = client is null;
         _now = now ?? (() => DateTime.UtcNow);
-        _cacheDirectory = cacheDirectory;
+        _cache = cache ?? new MemoryReputationCache();
         _day = _now().Date;
     }
 
-    public int CacheCount
-    {
-        get
-        {
-            lock (_cache)
-            {
-                return _cache.Count;
-            }
-        }
-    }
+    public int CacheCount => _cache.Count;
 
     public async Task<VirusTotalLookupResult> QueryAsync(
         string sha256,
@@ -77,33 +66,15 @@ public sealed class VirusTotalQueryService : IDisposable
         {
             var now = _now();
 
+            if (TryReadCache(key, now, out var cached))
+            {
+                return cached!;
+            }
+
             if (now.Date != _day)
             {
                 _day = now.Date;
                 _dailyCount = 0;
-            }
-
-            lock (_cache)
-            {
-                if (_cache.TryGetValue(key, out var cached) && cached.ExpiresUtc > now)
-                {
-                    return cached.Result;
-                }
-            }
-
-            var disk = TryReadDiskCache(key, now);
-
-            if (disk is not null)
-            {
-                lock (_cache)
-                {
-                    var ttl = disk.Status == VirusTotalLookupStatus.NoRecord
-                        ? NoRecordTtl
-                        : OkTtl;
-                    _cache[key] = new CacheEntry(disk, now.Add(ttl));
-                }
-
-                return disk;
             }
 
             while (_requests.Count > 0 && now - _requests.Peek() >= TimeSpan.FromMinutes(1))
@@ -140,12 +111,19 @@ public sealed class VirusTotalQueryService : IDisposable
             {
                 var ttl = result.Status == VirusTotalLookupStatus.Ok ? OkTtl : NoRecordTtl;
 
-                lock (_cache)
+                try
                 {
-                    _cache[key] = new CacheEntry(result, now.Add(ttl));
+                    _cache.Set(
+                        key,
+                        "virustotal",
+                        JsonSerializer.Serialize(result, CacheJsonOptions),
+                        now,
+                        now.Add(ttl));
                 }
-
-                WriteDiskCache(key, result, now.Add(ttl));
+                catch (Exception)
+                {
+                    // 缓存失败不影响本次结果。
+                }
             }
 
             return result;
@@ -156,96 +134,33 @@ public sealed class VirusTotalQueryService : IDisposable
         }
     }
 
+    private bool TryReadCache(
+        string hash,
+        DateTime now,
+        out VirusTotalLookupResult? result)
+    {
+        result = null;
+
+        if (!_cache.TryGet(hash, "virustotal", now, out var payload))
+        {
+            return false;
+        }
+
+        try
+        {
+            result = JsonSerializer.Deserialize<VirusTotalLookupResult>(
+                payload, CacheJsonOptions);
+            return result is not null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     public void ClearCache()
     {
-        lock (_cache)
-        {
-            _cache.Clear();
-        }
-
-        if (string.IsNullOrEmpty(_cacheDirectory) || !Directory.Exists(_cacheDirectory))
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(_cacheDirectory, "*.json"))
-            {
-                File.Delete(file);
-            }
-        }
-        catch (Exception)
-        {
-            // 清缓存失败不影响功能。
-        }
-    }
-
-    private VirusTotalLookupResult? TryReadDiskCache(string key, DateTime now)
-    {
-        if (string.IsNullOrEmpty(_cacheDirectory))
-        {
-            return null;
-        }
-
-        var path = Path.Combine(_cacheDirectory, key + ".json");
-
-        try
-        {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            var entry = JsonSerializer.Deserialize<DiskCacheEntry>(File.ReadAllText(path), CacheJsonOptions);
-
-            if (entry is null
-                || !string.Equals(entry.Sha256, key, StringComparison.OrdinalIgnoreCase)
-                || entry.ExpiresUtc <= now)
-            {
-                File.Delete(path);
-                return null;
-            }
-
-            return entry.Result;
-        }
-        catch (Exception)
-        {
-            try
-            {
-                File.Delete(path);
-            }
-            catch (Exception)
-            {
-                // 坏缓存删不掉就下次再试。
-            }
-
-            return null;
-        }
-    }
-
-    private void WriteDiskCache(string key, VirusTotalLookupResult result, DateTime expiresUtc)
-    {
-        if (string.IsNullOrEmpty(_cacheDirectory))
-        {
-            return;
-        }
-
-        try
-        {
-            Directory.CreateDirectory(_cacheDirectory);
-            var path = Path.Combine(_cacheDirectory, key + ".json");
-            var temporary = path + ".tmp";
-            var json = JsonSerializer.Serialize(
-                new DiskCacheEntry(key, expiresUtc, result),
-                CacheJsonOptions);
-            File.WriteAllText(temporary, json);
-            File.Move(temporary, path, overwrite: true);
-        }
-        catch (Exception)
-        {
-            // 缓存写不进去不影响查询结果。
-        }
+        _cache.Clear("virustotal");
     }
 
     public void Dispose()
@@ -257,11 +172,4 @@ public sealed class VirusTotalQueryService : IDisposable
             _client.Dispose();
         }
     }
-
-    private sealed record CacheEntry(VirusTotalLookupResult Result, DateTime ExpiresUtc);
-
-    private sealed record DiskCacheEntry(
-        string Sha256,
-        DateTime ExpiresUtc,
-        VirusTotalLookupResult Result);
 }

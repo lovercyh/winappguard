@@ -16,7 +16,7 @@
     <AssemblyName>WinAppGuard.Core</AssemblyName>
     <RootNamespace>WinAppGuard</RootNamespace>
 
-    <Version>6.3.0</Version>
+    <Version>6.4.0</Version>
     <Company>lovercyh</Company>
     <Copyright>Copyright © 2026 lovercyh</Copyright>
 
@@ -34,6 +34,11 @@
   <ItemGroup>
     <!-- 受保护模式需要 ServicePaths / IServiceSigner / ServiceClient。 -->
     <ProjectReference Include="..\WinAppGuard.Contracts\WinAppGuard.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 6.4: embedded SQLite cache (native e_sqlite3 is bundled; no user install). -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
   </ItemGroup>
 
   <ItemGroup>

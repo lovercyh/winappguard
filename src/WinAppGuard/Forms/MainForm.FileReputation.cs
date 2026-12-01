@@ -19,9 +19,26 @@ public sealed partial class MainForm
     private HashReputationStore? _hashReputationStore;
     private bool _hashReputationLoadFailed;
     private bool _isCheckingReputations;
+    private IReputationCache? _reputationCacheStore;
+    private RequestRateLimiter? _reputationRateLimiter;
     private VirusTotalQueryService? _vtQueryService;
     private AbuseChQueryService? _abuseChQueryService;
     private List<ProgramProfileDto>? _lastProgramProfiles;
+    private bool _abuseChKeyCacheValid;
+    private string? _abuseChKeyCache;
+
+    private readonly Queue<string> _remoteQueryQueue = new();
+    private readonly HashSet<string> _remoteQueued = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, RemoteReputation> _remoteResults =
+        new(StringComparer.OrdinalIgnoreCase);
+    private bool _remoteQueueRunning;
+    private DateTime _remoteQueueLastRebindUtc = DateTime.MinValue;
+
+    private sealed record RemoteReputation(
+        FileReputationVerdict Verdict,
+        string Summary,
+        YaraifySummary? Yaraify,
+        MalwareBazaarSummary? MalwareBazaar);
 
     private sealed record CachedReputation(
         long Size,
@@ -71,7 +88,323 @@ public sealed partial class MainForm
         }
     }
 
-    /// <summary>扫描出新列表后，先把缓存里的信誉结论贴上；没缓存的标成“检查中…”。</summary>
+    private string? GetEffectiveAbuseChKey()
+    {
+        if (_abuseChKeyCacheValid)
+        {
+            return _abuseChKeyCache;
+        }
+
+        var key = _abuseChKeyStore.Load();
+        _abuseChKeyCache = string.IsNullOrWhiteSpace(key) ? BuiltInKeys.AbuseChAuthKey : key;
+        _abuseChKeyCacheValid = true;
+        return _abuseChKeyCache;
+    }
+
+    private bool RemoteQueryEnabled
+        => (_settings.YaraifyEnabled || _settings.MalwareBazaarEnabled)
+           && !string.IsNullOrWhiteSpace(GetEffectiveAbuseChKey());
+
+    private static void ApplyRemote(TcpConnectionItem item, RemoteReputation remote)
+    {
+        item.RemoteVerdict = remote.Verdict;
+        item.RemoteSummary = remote.Summary;
+        item.RemoteYaraify = remote.Yaraify;
+        item.RemoteMalwareBazaar = remote.MalwareBazaar;
+        item.IsReputationChecking = false;
+    }
+
+    private bool TryApplyRemoteOrEnqueue(TcpConnectionItem item)
+    {
+        if (string.IsNullOrEmpty(item.Sha256))
+        {
+            return false;
+        }
+
+        if (_remoteResults.TryGetValue(item.Sha256, out var remote))
+        {
+            ApplyRemote(item, remote);
+            return true;
+        }
+
+        if (!RemoteQueryEnabled)
+        {
+            return false;
+        }
+
+        item.IsReputationChecking = true;
+        EnqueueRemoteQuery(item.Sha256);
+        return true;
+    }
+
+    private void EnqueueRemoteQuery(string sha256)
+    {
+        if (string.IsNullOrWhiteSpace(sha256) || !RemoteQueryEnabled)
+        {
+            return;
+        }
+
+        if (_remoteResults.ContainsKey(sha256) || !_remoteQueued.Add(sha256))
+        {
+            return;
+        }
+
+        _remoteQueryQueue.Enqueue(sha256);
+        StartRemoteQueueWorker();
+    }
+
+    /// <summary>
+    /// 6.4：为「当前可见连接」里本地未命中的 exe 排队。
+    /// 返回 true 表示至少有一行的状态被更新，需要重绑表格。
+    /// </summary>
+    private bool QueueReputationsForVisibleConnections()
+    {
+        if (!_settings.FileReputationEnabled || !RemoteQueryEnabled)
+        {
+            return false;
+        }
+
+        var changed = false;
+
+        foreach (var item in _connections)
+        {
+            if (item.LocalReputation is not null
+                || string.IsNullOrEmpty(item.Sha256)
+                || item.IsReputationChecking
+                || item.RemoteVerdict is not null
+                || !string.IsNullOrEmpty(item.ReputationError))
+            {
+                continue;
+            }
+
+            if (TryApplyRemoteOrEnqueue(item))
+            {
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private bool IsRemoteHashVisible(string sha256)
+        => _connections.Any(item => string.Equals(
+            item.Sha256, sha256, StringComparison.OrdinalIgnoreCase));
+
+    private AbuseChQueryService EnsureAbuseChQueryService()
+    {
+        if (_abuseChQueryService is not null)
+        {
+            return _abuseChQueryService;
+        }
+
+        _reputationRateLimiter ??= new RequestRateLimiter(maxRequests: 10);
+        _abuseChQueryService = new AbuseChQueryService(
+            cache: GetReputationCache(),
+            limiter: _reputationRateLimiter);
+        return _abuseChQueryService;
+    }
+
+    /// <summary>6.4：文件信誉对话框轮询自动查询状态（按 SHA256）。</summary>
+    private AutoReputationSnapshot? GetAutoReputationSnapshot(string sha256)
+    {
+        if (_remoteResults.TryGetValue(sha256, out var remote))
+        {
+            return new AutoReputationSnapshot(
+                false,
+                remote.Verdict,
+                remote.Yaraify,
+                remote.MalwareBazaar);
+        }
+
+        if (_remoteQueued.Contains(sha256) || _remoteQueryQueue.Contains(sha256))
+        {
+            return new AutoReputationSnapshot(
+                true,
+                FileReputationVerdict.Unknown,
+                null,
+                null);
+        }
+
+        return null;
+    }
+
+    private void StartRemoteQueueWorker()
+    {
+        if (_remoteQueueRunning || IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        _remoteQueueRunning = true;
+        _ = ProcessRemoteQueueAsync();
+    }
+
+    private async Task ProcessRemoteQueueAsync()
+    {
+        try
+        {
+            while (!IsDisposed && !Disposing && _remoteQueryQueue.Count > 0)
+            {
+                var hash = _remoteQueryQueue.Dequeue();
+
+                if (!RemoteQueryEnabled)
+                {
+                    _remoteQueued.Remove(hash);
+                    continue;
+                }
+
+                // 方案 A：只为「当前可见连接」查询；过滤后已经隐藏、且尚未开始的任务
+                // 直接取消，不浪费 abuse.ch 配额。结果到达时仍会写回所有同哈希行。
+                if (!IsRemoteHashVisible(hash))
+                {
+                    _remoteQueued.Remove(hash);
+                    continue;
+                }
+
+                var key = GetEffectiveAbuseChKey();
+
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    _remoteQueued.Remove(hash);
+                    FailRemote(hash, "未配置 abuse.ch Auth-Key。");
+                    continue;
+                }
+
+                var querying = _scannedConnections
+                    .Where(item => string.Equals(
+                        item.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                foreach (var item in querying)
+                {
+                    item.IsReputationChecking = true;
+                }
+
+                RebindRemoteRowsThrottled();
+
+                AbuseChQueryResult result;
+
+                try
+                {
+                    result = await EnsureAbuseChQueryService().QueryAsync(
+                        hash,
+                        key,
+                        _settings.YaraifyEnabled,
+                        _settings.MalwareBazaarEnabled);
+                }
+                catch (Exception ex)
+                {
+                    _remoteQueued.Remove(hash);
+                    FailRemote(hash, $"查询失败：{ex.GetType().Name}。");
+                    continue;
+                }
+
+                if (result.Yaraify?.Status == AbuseChLookupStatus.RateLimited
+                    || result.MalwareBazaar?.Status == AbuseChLookupStatus.RateLimited)
+                {
+                    // 公平使用被限速：等一分钟再把这个哈希放回队列。
+                    await Task.Delay(TimeSpan.FromMinutes(1));
+                    _remoteQueryQueue.Enqueue(hash);
+                    continue;
+                }
+
+                if (result.Yaraify?.Status == AbuseChLookupStatus.InvalidKey
+                    || result.MalwareBazaar?.Status == AbuseChLookupStatus.InvalidKey)
+                {
+                    _remoteQueued.Remove(hash);
+                    FailRemote(hash, "abuse.ch Auth-Key 无效。");
+                    continue;
+                }
+
+                var (verdict, summary) = FileReputationEvaluator.Evaluate(
+                    null,
+                    VirusTotalLookupStatus.Disabled,
+                    null,
+                    result.Yaraify?.Summary,
+                    result.MalwareBazaar?.Summary);
+
+                // 两边都“无记录”或都不可用时，给用户一句准确的说明，
+                // 不要让默认文案看起来像“根本没查外部情报”。
+                if (verdict == FileReputationVerdict.Unknown
+                    && result.Yaraify?.Status == AbuseChLookupStatus.NoRecord
+                    && (result.MalwareBazaar is null
+                        || result.MalwareBazaar.Status == AbuseChLookupStatus.NoRecord))
+                {
+                    summary = "abuse.ch 没有这个文件的记录（未知不等于安全）。";
+                }
+                else if (verdict == FileReputationVerdict.Unknown
+                         && (result.Yaraify?.Status == AbuseChLookupStatus.Unavailable
+                             || result.MalwareBazaar?.Status == AbuseChLookupStatus.Unavailable))
+                {
+                    summary = "abuse.ch 查询暂时不可用（未知不等于安全）。";
+                }
+
+                var remote = new RemoteReputation(
+                    verdict,
+                    summary,
+                    result.Yaraify?.Summary,
+                    result.MalwareBazaar?.Summary);
+
+                _remoteResults[hash] = remote;
+                _remoteQueued.Remove(hash);
+
+                foreach (var item in _scannedConnections.Where(item =>
+                             string.Equals(item.Sha256, hash, StringComparison.OrdinalIgnoreCase)))
+                {
+                    ApplyRemote(item, remote);
+                }
+
+                RebindRemoteRowsThrottled();
+            }
+        }
+        catch (Exception ex)
+        {
+            LocalLog.Warning("abuse.ch 自动查询队列异常结束。", ex);
+        }
+        finally
+        {
+            _remoteQueueRunning = false;
+
+            if (!IsDisposed && !Disposing && _remoteQueryQueue.Count > 0)
+            {
+                StartRemoteQueueWorker();
+            }
+        }
+    }
+
+    private void FailRemote(string hash, string error)
+    {
+        _remoteQueued.Remove(hash);
+
+        foreach (var item in _scannedConnections.Where(item =>
+                     string.Equals(item.Sha256, hash, StringComparison.OrdinalIgnoreCase)))
+        {
+            item.IsReputationChecking = false;
+            item.ReputationError = error;
+            item.RemoteVerdict = FileReputationVerdict.Unknown;
+            item.RemoteSummary = error;
+        }
+
+        RebindRemoteRowsThrottled();
+    }
+
+    private void RebindRemoteRowsThrottled()
+    {
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+
+        if ((now - _remoteQueueLastRebindUtc).TotalMilliseconds >= 250)
+        {
+            _remoteQueueLastRebindUtc = now;
+            RebindGrid(CaptureSelection());
+        }
+    }
+
+    /// <summary>扫描出新列表后，先把缓存里的信誉结论贴上；没缓存的标成“正在查询”。</summary>
     private void ApplyCachedReputations(IEnumerable<TcpConnectionItem> connections)
     {
         if (!_settings.FileReputationEnabled)
@@ -82,6 +415,10 @@ public sealed partial class MainForm
                 item.LocalReputation = null;
                 item.ReputationError = null;
                 item.IsReputationChecking = false;
+                item.RemoteVerdict = null;
+                item.RemoteSummary = null;
+                item.RemoteYaraify = null;
+                item.RemoteMalwareBazaar = null;
             }
 
             return;
@@ -152,6 +489,12 @@ public sealed partial class MainForm
 
             if (_hashReputationStore is null)
             {
+                // 本地库加载失败时不联网、也不要把行永远停在「正在查询」。
+                foreach (var item in _scannedConnections)
+                {
+                    item.IsReputationChecking = false;
+                }
+
                 return;
             }
 
@@ -212,6 +555,7 @@ public sealed partial class MainForm
 
             if (pending.Count == 0)
             {
+                QueueReputationsForVisibleConnections();
                 RebindGrid(selectedKey);
                 UpdateSummary();
                 return;
@@ -260,6 +604,11 @@ public sealed partial class MainForm
                     lastRebindUtc = now;
                     RebindGrid(CaptureSelection());
                 }
+            }
+
+            if (QueueReputationsForVisibleConnections())
+            {
+                RebindGrid(CaptureSelection());
             }
 
             UpdateSummary();
@@ -349,25 +698,27 @@ public sealed partial class MainForm
         OpenFileReputationDialog(item);
     }
 
+    private IReputationCache GetReputationCache()
+    {
+        if (_reputationCacheStore is not null)
+        {
+            return _reputationCacheStore;
+        }
+
+        var sqlite = new SqliteReputationCache();
+        _reputationCacheStore = sqlite.IsAvailable ? sqlite : new MemoryReputationCache();
+        _reputationRateLimiter ??= new RequestRateLimiter(maxRequests: 10);
+        return _reputationCacheStore;
+    }
+
     private void OpenFileReputationDialog(TcpConnectionItem item)
     {
         EnsureHashReputationStore();
 
-        var cacheDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WinAppGuard",
-            "cache",
-            "vt");
+        var cache = GetReputationCache();
 
-        _vtQueryService ??= new VirusTotalQueryService(cacheDirectory: cacheDirectory);
-
-        var abuseCacheDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WinAppGuard",
-            "cache",
-            "abusech");
-
-        _abuseChQueryService ??= new AbuseChQueryService(cacheDirectory: abuseCacheDirectory);
+        _vtQueryService ??= new VirusTotalQueryService(cache: cache);
+        var abuseChService = EnsureAbuseChQueryService();
 
         var abuseChKey = _abuseChKeyStore.Load();
         var usingBuiltInAbuseChKey = string.IsNullOrWhiteSpace(abuseChKey)
@@ -386,10 +737,11 @@ public sealed partial class MainForm
             _settings,
             _vtKeyStore,
             _vtQueryService,
-            _abuseChQueryService,
+            abuseChService,
             abuseChKey,
             usingBuiltInAbuseChKey,
-            firstSeen);
+            firstSeen,
+            GetAutoReputationSnapshot);
 
         form.ShowDialog(this);
 
@@ -437,6 +789,14 @@ public sealed partial class MainForm
         }
 
         _reputationCache.Clear();
+        _abuseChKeyCacheValid = false;
+
+        if (!_settings.FileReputationEnabled || !RemoteQueryEnabled)
+        {
+            // 关闭自动查询时，立刻停止尚未开始的任务；已查到的结果保留显示。
+            _remoteQueryQueue.Clear();
+            _remoteQueued.Clear();
+        }
 
         if (!_settings.VirusTotalEnabled || !_vtKeyStore.HasKey)
         {

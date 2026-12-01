@@ -73,7 +73,7 @@ public sealed class VirusTotalClient : IDisposable
             $"files/{sha256.Trim().ToLowerInvariant()}");
 
         request.Headers.Add("x-apikey", apiKey.Trim());
-        request.Headers.UserAgent.ParseAdd("WinAppGuard/6.3");
+        request.Headers.UserAgent.ParseAdd("WinAppGuard/6.4");
 
         try
         {

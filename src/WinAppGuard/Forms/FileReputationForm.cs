@@ -5,6 +5,13 @@ using WinAppGuard.Models;
 
 namespace WinAppGuard.Forms;
 
+/// <summary>6.4：联网连接页自动查询的当前状态快照（供文件信誉对话框轮询）。</summary>
+internal sealed record AutoReputationSnapshot(
+    bool Checking,
+    FileReputationVerdict Verdict,
+    YaraifySummary? Yaraify,
+    MalwareBazaarSummary? MalwareBazaar);
+
 /// <summary>
 /// 6.3：文件信誉对话框。
 ///
@@ -22,6 +29,7 @@ internal sealed class FileReputationForm : Form
     private readonly string? _abuseChKey;
     private readonly bool _usingBuiltInAbuseChKey;
     private readonly DateTime? _firstSeen;
+    private readonly Func<string, AutoReputationSnapshot?>? _autoStatusProvider;
 
     private readonly Label _hashLabel;
     private readonly Label _metaLabel;
@@ -36,6 +44,8 @@ internal sealed class FileReputationForm : Form
     private readonly Button _queryButton;
     private readonly Button _queryAbuseChButton;
     private readonly Button _copyLinkButton;
+    private readonly System.Windows.Forms.Timer _autoRefresh;
+    private bool _autoStatusApplied;
 
     private VirusTotalSummary? _virusTotal;
     private VirusTotalLookupStatus _virusTotalStatus = VirusTotalLookupStatus.Disabled;
@@ -51,7 +61,8 @@ internal sealed class FileReputationForm : Form
         AbuseChQueryService abuseChService,
         string? abuseChKey,
         bool usingBuiltInAbuseChKey,
-        DateTime? firstSeen)
+        DateTime? firstSeen,
+        Func<string, AutoReputationSnapshot?>? autoStatusProvider = null)
     {
         _item = item;
         _store = store;
@@ -62,6 +73,10 @@ internal sealed class FileReputationForm : Form
         _abuseChKey = abuseChKey;
         _usingBuiltInAbuseChKey = usingBuiltInAbuseChKey;
         _firstSeen = firstSeen;
+        _autoStatusProvider = autoStatusProvider;
+
+        _autoRefresh = new System.Windows.Forms.Timer { Interval = 750 };
+        _autoRefresh.Tick += (_, _) => RefreshAutoStatus();
 
         Text = Localizer.T("文件信誉");
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -173,7 +188,20 @@ internal sealed class FileReputationForm : Form
         buttons.Controls.Add(_queryAbuseChButton);
         Controls.Add(buttons);
 
-        Shown += async (_, _) => await LoadLocalAsync();
+        Shown += async (_, _) =>
+        {
+            await LoadLocalAsync();
+
+            if (!IsDisposed && !Disposing)
+            {
+                _autoRefresh.Start();
+            }
+        };
+        FormClosed += (_, _) =>
+        {
+            _autoRefresh.Stop();
+            _autoRefresh.Dispose();
+        };
     }
 
     public string? Sha256 { get; private set; }
@@ -284,16 +312,7 @@ internal sealed class FileReputationForm : Form
             }
             else
             {
-                var keyNote = _usingBuiltInAbuseChKey
-                    ? Localizer.T("（内置 key）")
-                    : string.Empty;
-
-                _yaraifyLabel.Text = _settings.YaraifyEnabled
-                    ? Localizer.T("未查询（点击「查询 abuse.ch」）") + keyNote
-                    : Localizer.T("未启用");
-                _malwareBazaarLabel.Text = _settings.MalwareBazaarEnabled
-                    ? Localizer.T("未查询（点击「查询 abuse.ch」）") + keyNote
-                    : Localizer.T("未启用");
+                RefreshAutoStatus(force: true);
             }
         }
         catch (TimeoutException)
@@ -308,6 +327,128 @@ internal sealed class FileReputationForm : Form
             _hashLabel.Text = "—";
             _verdictLabel.Text = Error;
         }
+    }
+
+    /// <summary>
+    /// 6.4：把联网连接页自动查询的进度/结果带进对话框。
+    /// 手动查询过的结果优先，不会被自动结果覆盖。
+    /// </summary>
+    private void RefreshAutoStatus(bool force = false)
+    {
+        if (IsDisposed || Disposing || _autoStatusApplied)
+        {
+            return;
+        }
+
+        if (!_settings.YaraifyEnabled && !_settings.MalwareBazaarEnabled)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_abuseChKey))
+        {
+            return;
+        }
+
+        // 手动点过查询后，以手动结果为准。
+        if (_yaraify is not null || _malwareBazaar is not null)
+        {
+            _autoStatusApplied = true;
+            return;
+        }
+
+        AutoReputationSnapshot? auto = null;
+
+        if (!string.IsNullOrEmpty(Sha256) && _autoStatusProvider is not null)
+        {
+            auto = _autoStatusProvider(Sha256);
+        }
+
+        // 兼容：结果可能已经贴在打开对话框时的那条连接对象上。
+        if (auto is null && _item.RemoteVerdict is { } itemVerdict)
+        {
+            auto = new AutoReputationSnapshot(
+                false,
+                itemVerdict,
+                _item.RemoteYaraify,
+                _item.RemoteMalwareBazaar);
+        }
+
+        if (auto is null && _item.IsReputationChecking)
+        {
+            auto = new AutoReputationSnapshot(
+                true,
+                FileReputationVerdict.Unknown,
+                null,
+                null);
+        }
+
+        if (auto is null)
+        {
+            if (!force)
+            {
+                return;
+            }
+
+            var keyNote = _usingBuiltInAbuseChKey
+                ? Localizer.T("（内置 key）")
+                : string.Empty;
+
+            _yaraifyLabel.Text = _settings.YaraifyEnabled
+                ? Localizer.T("未查询（点击「查询 abuse.ch」）") + keyNote
+                : Localizer.T("未启用");
+            _malwareBazaarLabel.Text = _settings.MalwareBazaarEnabled
+                ? Localizer.T("未查询（点击「查询 abuse.ch」）") + keyNote
+                : Localizer.T("未启用");
+            return;
+        }
+
+        if (auto.Checking)
+        {
+            if (_settings.YaraifyEnabled)
+            {
+                _yaraifyLabel.Text = Localizer.T("正在查询");
+            }
+
+            if (_settings.MalwareBazaarEnabled)
+            {
+                _malwareBazaarLabel.Text = Localizer.T("正在查询");
+            }
+
+            return;
+        }
+
+        _autoStatusApplied = true;
+        _yaraify = auto.Yaraify;
+        _malwareBazaar = auto.MalwareBazaar;
+
+        if (_yaraify is not null)
+        {
+            ApplyYaraify(new YaraifyLookupResult(
+                AbuseChLookupStatus.Ok, _yaraify, null));
+        }
+        else
+        {
+            _yaraifyLabel.Text = _settings.YaraifyEnabled
+                ? Localizer.T("无记录。")
+                : Localizer.T("未启用");
+        }
+
+        if (_malwareBazaar is not null)
+        {
+            ApplyMalwareBazaar(new MalwareBazaarLookupResult(
+                AbuseChLookupStatus.Ok, _malwareBazaar, null));
+        }
+        else
+        {
+            _malwareBazaarLabel.Text = !_settings.MalwareBazaarEnabled
+                ? Localizer.T("未启用")
+                : _yaraify is not null
+                    ? Localizer.T("未查询（YARAify 已有记录）")
+                    : Localizer.T("无记录。");
+        }
+
+        UpdateLocalAndVerdict();
     }
 
     private void UpdateLocalAndVerdict()

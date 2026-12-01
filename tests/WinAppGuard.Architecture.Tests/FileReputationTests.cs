@@ -100,16 +100,16 @@ public sealed class FileReputationTests
     [Fact]
     public async Task AbuseChQueryServiceCachesAcrossInstances()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"wag-abusech-{Guid.NewGuid():N}");
         var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var yaraifyCalls = 0;
         var malwareBazaarCalls = 0;
+        var cache = new MemoryReputationCache();
 
         var yaraifyHandler = new FakeHandler((_, _) =>
         {
             yaraifyCalls++;
             return Json(HttpStatusCode.OK,
-                """{"query_status":"ok","data":{"metadata":{"sightings":1},"tasks":[]}}""");
+                """{"query_status":"hash_not_found"}""");
         });
         var malwareBazaarHandler = new FakeHandler((_, _) =>
         {
@@ -118,42 +118,60 @@ public sealed class FileReputationTests
                 """{"query_status":"ok","data":[{"signature":"Test","tags":["exe"]}]}""");
         });
 
-        try
+        var hash = new string('9', 64);
+
+        using (var yaraify = new YaraifyClient(yaraifyHandler))
+        using (var malwareBazaar = new MalwareBazaarClient(malwareBazaarHandler))
+        using (var service = new AbuseChQueryService(
+                   yaraify, malwareBazaar, () => now, cache))
         {
-            var hash = new string('9', 64);
-
-            using (var yaraify = new YaraifyClient(yaraifyHandler))
-            using (var malwareBazaar = new MalwareBazaarClient(malwareBazaarHandler))
-            using (var service = new AbuseChQueryService(
-                       yaraify, malwareBazaar, () => now, dir))
-            {
-                var result = await service.QueryAsync(hash, "key", true, true);
-                Assert.Equal(AbuseChLookupStatus.Ok, result.Yaraify!.Status);
-                Assert.Equal(AbuseChLookupStatus.Ok, result.MalwareBazaar!.Status);
-            }
-
-            using (var yaraify = new YaraifyClient(yaraifyHandler))
-            using (var malwareBazaar = new MalwareBazaarClient(malwareBazaarHandler))
-            using (var service = new AbuseChQueryService(
-                       yaraify, malwareBazaar, () => now, dir))
-            {
-                var result = await service.QueryAsync(hash, "key", true, true);
-                Assert.Equal(AbuseChLookupStatus.Ok, result.Yaraify!.Status);
-                Assert.Equal(AbuseChLookupStatus.Ok, result.MalwareBazaar!.Status);
-                service.ClearCache();
-            }
-
-            Assert.Equal(1, yaraifyCalls);
-            Assert.Equal(1, malwareBazaarCalls);
-            Assert.Empty(Directory.GetFiles(dir, "*", SearchOption.AllDirectories));
+            var result = await service.QueryAsync(hash, "key", true, true);
+            Assert.Equal(AbuseChLookupStatus.NoRecord, result.Yaraify!.Status);
+            Assert.Equal(AbuseChLookupStatus.Ok, result.MalwareBazaar!.Status);
         }
-        finally
+
+        using (var yaraify = new YaraifyClient(yaraifyHandler))
+        using (var malwareBazaar = new MalwareBazaarClient(malwareBazaarHandler))
+        using (var service = new AbuseChQueryService(
+                   yaraify, malwareBazaar, () => now, cache))
         {
-            if (Directory.Exists(dir))
-            {
-                Directory.Delete(dir, recursive: true);
-            }
+            var result = await service.QueryAsync(hash, "key", true, true);
+            Assert.Equal(AbuseChLookupStatus.NoRecord, result.Yaraify!.Status);
+            Assert.Equal(AbuseChLookupStatus.Ok, result.MalwareBazaar!.Status);
+            service.ClearCache();
         }
+
+        Assert.Equal(1, yaraifyCalls);
+        Assert.Equal(1, malwareBazaarCalls);
+        Assert.Equal(0, cache.Count);
+    }
+
+    [Fact]
+    public async Task AbuseChYaraifyHitSkipsMalwareBazaar()
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var malwareBazaarCalls = 0;
+
+        var yaraifyHandler = new FakeHandler((_, _) =>
+            Json(HttpStatusCode.OK,
+                """{"query_status":"ok","data":{"metadata":{"sightings":1},"tasks":[]}}"""));
+        var malwareBazaarHandler = new FakeHandler((_, _) =>
+        {
+            malwareBazaarCalls++;
+            return Json(HttpStatusCode.OK,
+                """{"query_status":"ok","data":[{"signature":"Test"}]}""");
+        });
+
+        using var yaraify = new YaraifyClient(yaraifyHandler);
+        using var malwareBazaar = new MalwareBazaarClient(malwareBazaarHandler);
+        using var service = new AbuseChQueryService(
+            yaraify, malwareBazaar, () => now, new MemoryReputationCache());
+
+        var result = await service.QueryAsync(new string('8', 64), "key", true, true);
+
+        Assert.Equal(AbuseChLookupStatus.Ok, result.Yaraify!.Status);
+        Assert.Equal(AbuseChLookupStatus.Skipped, result.MalwareBazaar!.Status);
+        Assert.Equal(0, malwareBazaarCalls);
     }
 
     [Fact]
@@ -332,11 +350,11 @@ public sealed class FileReputationTests
     }
 
     [Fact]
-    public async Task QueryServiceUsesDiskCacheAcrossInstances()
+    public async Task QueryServiceUsesCacheAcrossInstances()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"wag-vt-cache-{Guid.NewGuid():N}");
         var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var calls = 0;
+        var cache = new MemoryReputationCache();
 
         var handler = new FakeHandler((_, _) =>
         {
@@ -345,33 +363,23 @@ public sealed class FileReputationTests
                 """{"data":{"attributes":{"last_analysis_stats":{"malicious":0,"suspicious":0,"undetected":10,"harmless":0}}}}""");
         });
 
-        try
+        var hash = new string('9', 64);
+
+        using (var client = new VirusTotalClient(handler))
+        using (var service = new VirusTotalQueryService(client, () => now, cache))
         {
-            var hash = new string('9', 64);
-
-            using (var client = new VirusTotalClient(handler))
-            using (var service = new VirusTotalQueryService(client, () => now, dir))
-            {
-                Assert.Equal(VirusTotalLookupStatus.Ok, (await service.QueryAsync(hash, "key")).Status);
-            }
-
-            using (var client = new VirusTotalClient(handler))
-            using (var service = new VirusTotalQueryService(client, () => now, dir))
-            {
-                Assert.Equal(VirusTotalLookupStatus.Ok, (await service.QueryAsync(hash, "key")).Status);
-                service.ClearCache();
-            }
-
-            Assert.Equal(1, calls);
-            Assert.Empty(Directory.GetFiles(dir));
+            Assert.Equal(VirusTotalLookupStatus.Ok, (await service.QueryAsync(hash, "key")).Status);
         }
-        finally
+
+        using (var client = new VirusTotalClient(handler))
+        using (var service = new VirusTotalQueryService(client, () => now, cache))
         {
-            if (Directory.Exists(dir))
-            {
-                Directory.Delete(dir, recursive: true);
-            }
+            Assert.Equal(VirusTotalLookupStatus.Ok, (await service.QueryAsync(hash, "key")).Status);
+            service.ClearCache();
         }
+
+        Assert.Equal(1, calls);
+        Assert.Equal(0, cache.Count);
     }
 
     [Fact]
@@ -507,6 +515,85 @@ public sealed class FileReputationTests
 
         stream.Position = 0;
         return stream;
+    }
+
+    [Fact]
+    public void SqliteCacheRoundTripsExpiresAndPrunes()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"wag-repdb-{Guid.NewGuid():N}");
+        var path = Path.Combine(dir, "reputation-cache.db");
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var hash = new string('a', 64);
+
+        try
+        {
+            var cache = new SqliteReputationCache(path);
+            Assert.True(cache.IsAvailable);
+
+            cache.Set(hash, "yaraify", """{"query_status":"hash_not_found"}""", now, now.AddDays(1));
+
+            Assert.True(cache.TryGet(hash, "yaraify", now, out var payload));
+            Assert.Contains("hash_not_found", payload);
+            Assert.Equal(1, cache.Count);
+
+            // 过期后读取应失败，并把过期行删掉。
+            Assert.False(cache.TryGet(hash, "yaraify", now.AddDays(2), out _));
+            Assert.Equal(0, cache.Count);
+
+            // Prune 清掉所有过期行。
+            cache.Set(hash, "malwarebazaar", "{}", now, now.AddSeconds(-1));
+            Assert.Equal(1, cache.Prune(now));
+            Assert.Equal(0, cache.Count);
+
+            cache.Set(hash, "yaraify", "{}", now, now.AddDays(1));
+            cache.Clear("yaraify");
+            Assert.Equal(0, cache.Count);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+                // 临时目录清理失败不影响测试结论。
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RequestRateLimiterAllowsTenPerWindow()
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var waits = new List<TimeSpan>();
+        var limiter = new RequestRateLimiter(
+            maxRequests: 10,
+            window: TimeSpan.FromMinutes(1),
+            now: () => now,
+            delay: (duration, _) =>
+            {
+                waits.Add(duration);
+                now = now.Add(duration);
+                return Task.CompletedTask;
+            });
+
+        for (var i = 0; i < 10; i++)
+        {
+            await limiter.WaitAsync();
+        }
+
+        Assert.Empty(waits);
+        Assert.Equal(10, limiter.CurrentCount);
+
+        await limiter.WaitAsync();
+
+        Assert.Single(waits);
+        Assert.Equal(TimeSpan.FromMinutes(1), waits[0]);
+        Assert.Equal(1, limiter.CurrentCount);
     }
 
     private static HttpResponseMessage Json(HttpStatusCode code, string json)

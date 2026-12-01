@@ -78,7 +78,7 @@ public sealed class YaraifyClient : IDisposable
             Content = new StringContent(payload, Encoding.UTF8, "application/json"),
         };
         request.Headers.Add("Auth-Key", authKey.Trim());
-        request.Headers.UserAgent.ParseAdd("WinAppGuard/6.3");
+        request.Headers.UserAgent.ParseAdd("WinAppGuard/6.4");
 
         try
         {

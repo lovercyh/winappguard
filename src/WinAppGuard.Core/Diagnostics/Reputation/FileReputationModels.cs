@@ -76,6 +76,7 @@ public enum AbuseChLookupStatus
 {
     NotConfigured,
     Disabled,
+    Skipped,
     Ok,
     NoRecord,
     InvalidKey,

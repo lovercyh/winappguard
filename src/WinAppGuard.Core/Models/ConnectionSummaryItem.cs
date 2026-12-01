@@ -104,6 +104,9 @@ public sealed class ConnectionSummaryItem
     /// <summary>6.3：文件信誉列的短文本（取代表连接）。</summary>
     public string ReputationText => Representative.ReputationText;
 
+    /// <summary>6.4：该组是否命中恶意信誉（用于整行标红）。</summary>
+    public bool HasMaliciousReputation => Representative.HasMaliciousReputation;
+
     /// <summary>6.3：文件信誉列的悬停提示。</summary>
     public string ReputationTooltip => Representative.ReputationTooltip;
 

@@ -217,7 +217,30 @@ public sealed partial class MainForm
 
         AttachSummaryTooltips();
         UpdateSummarySortGlyphs();
+        ColorizeSummaryRows();
         RestoreFirstDisplayedRow(_connectionSummaryGrid, firstDisplayedRow);
+    }
+
+    /// <summary>
+    /// 6.4：汇总视图也跟随文件信誉标红。
+    /// 同一程序路径的 SHA256 相同，代表连接命中即可代表整组。
+    /// </summary>
+    private void ColorizeSummaryRows()
+    {
+        if (_connectionSummaryGrid is null)
+        {
+            return;
+        }
+
+        foreach (DataGridViewRow row in _connectionSummaryGrid.Rows)
+        {
+            if (row.DataBoundItem is ConnectionSummaryItem item)
+            {
+                row.DefaultCellStyle.BackColor = item.HasMaliciousReputation
+                    ? MaliciousReputationRowColor
+                    : Color.Empty;
+            }
+        }
     }
 
     private string? CaptureSummarySelection()

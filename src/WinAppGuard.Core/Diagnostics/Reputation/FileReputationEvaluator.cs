@@ -58,12 +58,23 @@ public static class FileReputationEvaluator
 
         if (yaraify is not null)
         {
-            if (yaraify.YaraMatchCount > 0 || yaraify.ClamAvMatchCount > 0)
+            if (yaraify.ClamAvMatchCount > 0)
             {
+                // ClamAV 是杀毒引擎签名，命中比 YARA 启发式强。
                 parts.Add(
                     $"YARAify：{yaraify.YaraMatchCount} 条 YARA / " +
                     $"{yaraify.ClamAvMatchCount} 条 ClamAV 命中");
                 suspicious = true;
+            }
+            else if (yaraify.YaraMatchCount > 0)
+            {
+                // 只有 YARA、没有 ClamAV：YARAify 里大量规则是反调试、
+                // Go 二进制、TLS 回调、证书检测等通用启发式，正常系统文件也会命中。
+                // 不能等同于“报毒”，只作为低置信情报提示。
+                parts.Add(
+                    $"YARAify：{yaraify.YaraMatchCount} 条 YARA 命中，无 ClamAV 命中；" +
+                    "YARA 规则可能是通用启发式，不等于恶意");
+                low = true;
             }
             else
             {

@@ -4,6 +4,8 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using WinAppGuard.Diagnostics.Reputation;
+using WinAppGuard.Localization;
+using WinAppGuard.Models;
 
 namespace WinAppGuard.Architecture.Tests;
 
@@ -189,6 +191,35 @@ public sealed class FileReputationTests
     }
 
     [Fact]
+    public void ReputationTextShowsNotCheckedForResolvedPathWithoutHash()
+    {
+        var item = new TcpConnectionItem
+        {
+            Pid = 1,
+            ProcessName = "a.exe",
+            ProcessPath = @"C:\a.exe",
+            Protocol = "IPv4",
+            LocalPort = 1234,
+            RemoteAddress = IPAddress.Loopback,
+            RemotePort = 443,
+            State = TcpState.Established,
+        };
+
+        Assert.Equal(Localizer.T("未检查"), item.ReputationText);
+
+        item.Sha256 = new string('a', 64);
+        Assert.Equal(Localizer.T("未记录"), item.ReputationText);
+
+        item.RemoteVerdict = FileReputationVerdict.LowConfidence;
+        Assert.Equal(Localizer.T("低置信"), item.ReputationText);
+        Assert.False(item.HasMaliciousReputation);
+
+        item.RemoteVerdict = FileReputationVerdict.Suspicious;
+        Assert.Equal(Localizer.T("可疑"), item.ReputationText);
+        Assert.True(item.HasMaliciousReputation);
+    }
+
+    [Fact]
     public void BundledHashDatabaseLoads()
     {
         var path = FindRepoFile(Path.Combine("third_party", "ioc-hashes", "hashes.tsv.gz"));
@@ -346,16 +377,16 @@ public sealed class FileReputationTests
         Assert.Equal(VirusTotalLookupStatus.Ok, (await service.QueryAsync(hash, "key")).Status);
         Assert.Equal(1, calls);
 
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 9; i++)
         {
-            var next = new string((char)('a' + i), 64);
+            var next = new string((char)('0' + i), 64);
             var result = await service.QueryAsync(next, "key");
             Assert.True(result.Status == VirusTotalLookupStatus.Ok, result.Error);
         }
 
         var limited = await service.QueryAsync(new string('f', 64), "key");
         Assert.Equal(VirusTotalLookupStatus.RateLimited, limited.Status);
-        Assert.Equal(4, calls);
+        Assert.Equal(10, calls);
 
         now = now.AddMinutes(2);
         Assert.Equal(
@@ -492,10 +523,18 @@ public sealed class FileReputationTests
         var yaraify = new YaraifySummary(
             1, 0, new[] { "MALW_Test" }, Array.Empty<string>(), "PE", null, null, 1);
         Assert.Equal(
-            FileReputationVerdict.Suspicious,
+            FileReputationVerdict.LowConfidence,
             FileReputationEvaluator.Evaluate(
                 null, VirusTotalLookupStatus.Disabled, null,
                 yaraify: yaraify).Verdict);
+
+        var yaraifyWithClamAv = new YaraifySummary(
+            1, 1, new[] { "MALW_Test" }, new[] { "Win.Trojan.Test" }, "PE", null, null, 1);
+        Assert.Equal(
+            FileReputationVerdict.Suspicious,
+            FileReputationEvaluator.Evaluate(
+                null, VirusTotalLookupStatus.Disabled, null,
+                yaraify: yaraifyWithClamAv).Verdict);
 
         var yaraifyClean = new YaraifySummary(
             0, 0, Array.Empty<string>(), Array.Empty<string>(), "PE", null, null, 1);

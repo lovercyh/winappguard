@@ -11,7 +11,7 @@
 WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a program list, it shows the
 **TCP connections that are online right now** — start from “which program is online”, end at “blocked”.
 
-> **Current release: 6.4.2**
+> **Current release: 6.4.3**
 >
 > - **File reputation**: local SHA256 database plus automatic abuse.ch lookups for visible executables on the connections page (10 requests/min, local SQLite cache, queued rows show “Querying…”); VirusTotal stays manual-only.
 > - **Process context & profiles**: Kernel-Process ETW on by default, PID + start-time attribution with PID reuse; per-program alert count, EWMA, cold start, service instance and LOLBin, metadata only.

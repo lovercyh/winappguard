@@ -7,11 +7,11 @@ namespace WinAppGuard.Diagnostics.Reputation;
 /// 6.4：VirusTotal 查询的缓存与限流。
 ///
 /// 只查哈希，不上传文件；缓存由 IReputationCache（生产为 SQLite）负责。
-/// 公共 API 限制：4 请求/分钟、500 请求/天。
+/// 6.4.3：每分钟上限改为 10 次（与 abuse.ch 一致）；每日 500 次不变。
 /// </summary>
 public sealed class VirusTotalQueryService : IDisposable
 {
-    private const int MaxPerMinute = 4;
+    private const int MaxPerMinute = 10;
     private const int MaxPerDay = 500;
     private static readonly TimeSpan OkTtl = TimeSpan.FromDays(7);
     private static readonly TimeSpan NoRecordTtl = TimeSpan.FromHours(24);

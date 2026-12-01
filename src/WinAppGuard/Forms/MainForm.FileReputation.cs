@@ -19,6 +19,7 @@ public sealed partial class MainForm
     private HashReputationStore? _hashReputationStore;
     private bool _hashReputationLoadFailed;
     private bool _isCheckingReputations;
+    private bool _reputationRetryPending;
     private IReputationCache? _reputationCacheStore;
     private RequestRateLimiter? _reputationRateLimiter;
     private VirusTotalQueryService? _vtQueryService;
@@ -499,6 +500,7 @@ public sealed partial class MainForm
         }
 
         _isCheckingReputations = true;
+        _reputationRetryPending = false;
 
         try
         {
@@ -637,6 +639,13 @@ public sealed partial class MainForm
         finally
         {
             _isCheckingReputations = false;
+
+            // 6.4.3：路径回填发生在本轮检查进行中时，结束后再补一轮。
+            if (_reputationRetryPending && !IsDisposed && !Disposing)
+            {
+                _reputationRetryPending = false;
+                _ = CheckReputationsAsync();
+            }
         }
     }
 

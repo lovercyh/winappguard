@@ -671,13 +671,29 @@ internal sealed class FileReputationForm : Form
                         ? string.Join(", ", summary.ClamAvLabels.Take(3))
                         : string.Empty;
 
-                    _yaraifyLabel.Text = Localizer.IsEnglish
-                        ? $"YARA {summary.YaraMatchCount} / ClamAV {summary.ClamAvMatchCount}"
-                          + (rules.Length > 0 ? $"\n{rules}" : string.Empty)
-                          + (clamav.Length > 0 ? $"\n{clamav}" : string.Empty)
-                        : $"YARA {summary.YaraMatchCount} 条 / ClamAV {summary.ClamAvMatchCount} 条"
-                          + (rules.Length > 0 ? $"\n{rules}" : string.Empty)
-                          + (clamav.Length > 0 ? $"\n{clamav}" : string.Empty);
+                    if (summary.ClamAvMatchCount == 0)
+                    {
+                        // 6.4.3：只有 YARA、没有 ClamAV。YARAify 里很多规则是
+                        // 反调试/Go/TLS 回调/证书检测等通用启发式，正常文件也会命中，
+                        // 不能直接当“报毒”展示。
+                        _yaraifyLabel.Text = Localizer.IsEnglish
+                            ? $"YARA {summary.YaraMatchCount}, no ClamAV hits. "
+                              + "These may be generic heuristic rules and do not prove malware."
+                              + (rules.Length > 0 ? $"\n{rules}" : string.Empty)
+                            : $"YARA {summary.YaraMatchCount} 条，无 ClamAV 命中。"
+                              + "这些可能是一般启发式规则，不等于恶意。"
+                              + (rules.Length > 0 ? $"\n{rules}" : string.Empty);
+                    }
+                    else
+                    {
+                        _yaraifyLabel.Text = Localizer.IsEnglish
+                            ? $"YARA {summary.YaraMatchCount} / ClamAV {summary.ClamAvMatchCount}"
+                              + (rules.Length > 0 ? $"\n{rules}" : string.Empty)
+                              + (clamav.Length > 0 ? $"\n{clamav}" : string.Empty)
+                            : $"YARA {summary.YaraMatchCount} 条 / ClamAV {summary.ClamAvMatchCount} 条"
+                              + (rules.Length > 0 ? $"\n{rules}" : string.Empty)
+                              + (clamav.Length > 0 ? $"\n{clamav}" : string.Empty);
+                    }
                 }
 
                 break;

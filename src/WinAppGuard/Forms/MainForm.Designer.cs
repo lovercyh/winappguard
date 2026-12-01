@@ -68,6 +68,7 @@ partial class MainForm
     private Button _rulesDeleteButton = null!;
     private Button _rulesAddButton = null!;
     private Button _rulesAddFolderButton = null!;
+    private Button _rulesAddIpButton = null!;
     private ComboBox _rulesGroupCombo = null!;
     private Button _rulesGroupButton = null!;
     private Button _rulesDeleteGroupButton = null!;
@@ -237,6 +238,7 @@ partial class MainForm
         _rulesDeleteButton = new Button();
         _rulesAddButton = new Button();
         _rulesAddFolderButton = new Button();
+        _rulesAddIpButton = new Button();
         _rulesGroupCombo = new ComboBox();
         _rulesGroupButton = new Button();
         _rulesDeleteGroupButton = new Button();
@@ -707,6 +709,7 @@ partial class MainForm
         _rulesToolPanel.Height = 110;
         _rulesToolPanel.Name = "_rulesToolPanel";
         _rulesToolPanel.Controls.Add(_rulesAddFolderButton);
+        _rulesToolPanel.Controls.Add(_rulesAddIpButton);
         _rulesToolPanel.Controls.Add(_rulesRefreshButton);
         _rulesToolPanel.Controls.Add(_rulesSummaryLabel);
         _rulesToolPanel.Controls.Add(_rulesDeleteButton);
@@ -762,6 +765,16 @@ partial class MainForm
         _rulesAddFolderButton.Text = "添加文件夹…";
         _rulesAddFolderButton.UseVisualStyleBackColor = true;
         _rulesAddFolderButton.Click += OnRulesAddFolderButtonClick;
+
+        // 6.4.3：黑名单页直接添加 IP。这里封的是单个 IP，
+        // 同一 IP 上的其它服务也会一起被拦；确认框里会写清楚。
+        _rulesAddIpButton.Location = new Point(336, 76);
+        _rulesAddIpButton.Name = "_rulesAddIpButton";
+        _rulesAddIpButton.Size = new Size(110, 28);
+        _rulesAddIpButton.TabIndex = 14;
+        _rulesAddIpButton.Text = "添加 IP…";
+        _rulesAddIpButton.UseVisualStyleBackColor = true;
+        _rulesAddIpButton.Click += OnAddIpRuleClick;
 
         // 6.0：按分组批量删除。只有在下拉框选中具体分组时才可用，
         // 「全部分组 / 未分组」不允许，避免一键误删。
@@ -1522,6 +1535,10 @@ partial class MainForm
         _toolTip.SetToolTip(_refreshRulesButton,
             "重新从 Windows 防火墙读取本工具创建的规则。\n" +
             "如果你在 wf.msc 里手动改过规则，点这里同步。");
+        _toolTip.SetToolTip(_rulesAddIpButton,
+            "添加一条“封禁 IP”规则。\n" +
+            "拦的是单个 IP，不是网站；同一 IP 上的其它服务可能一起被拦。\n" +
+            "大网站/CDN 会经常更换 IP，封一个 IP 不一定能封住整个网站。");
         _toolTip.SetToolTip(_rulesDeleteAllButton,
             "删除本工具创建的全部规则，相当于一次「全部放行」。\n" +
             "只会删除 AppGuard 开头的规则，其他软件和系统自带的规则一律不动。\n" +

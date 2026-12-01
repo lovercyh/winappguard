@@ -66,6 +66,13 @@ public partial class MainForm : Form
     private static readonly Color MaliciousReputationRowColor = Color.FromArgb(255, 128, 128);
 
     /// <summary>
+    /// 6.4.3：YARA-only 命中的低置信提示色。
+    /// YARAify 里大量规则是反调试、Go 二进制、TLS 回调等通用启发式，
+    /// 正常签名文件也会命中；用琥珀色提示，不标红。
+    /// </summary>
+    private static readonly Color LowConfidenceReputationRowColor = Color.FromArgb(255, 236, 179);
+
+    /// <summary>
     /// 本次启动是否由「开机自启」拉起（命令行带 --autostart）。
     /// 阶段 5 起会据此直接最小化到系统托盘。
     /// </summary>
@@ -1355,6 +1362,7 @@ public partial class MainForm : Form
 
         _rulesAddButton.Enabled = false;
         _rulesAddFolderButton.Enabled = false;
+        _rulesAddIpButton.Enabled = false;
         _rulesGroupButton.Enabled = false;
         _rulesImportButton.Enabled = false;
         _rulesDeleteButton.Enabled = false;
@@ -1376,6 +1384,7 @@ public partial class MainForm : Form
         _rulesNoticeLabel.Text = _rulesNoticeDefault;
         _rulesAddButton.Enabled = true;
         _rulesAddFolderButton.Enabled = true;
+        _rulesAddIpButton.Enabled = true;
         _rulesImportButton.Enabled = true;
         _whitelistAddButton.Enabled = true;
         _whitelistAddFolderButton.Enabled = true;
@@ -1682,6 +1691,10 @@ public partial class MainForm : Form
                 // 4.6：路径是扫描后才回填的，必须补做签名占位/缓存，
                 // 否则这些系统进程会一直停在空白。
                 ApplyCachedSignatures(new[] { item });
+
+                // 6.4.3：路径回填后也要补文件信誉。否则这些 SYSTEM 服务
+                // （UI 初始读不到路径、由服务代查）会一直显示“—”。
+                ApplyCachedReputations(new[] { item });
                 changed = true;
             }
         }
@@ -1705,6 +1718,10 @@ public partial class MainForm : Form
         {
             _ = CheckSignaturesAsync();
         }
+
+        // 6.4.3：补文件信誉；上一轮还在跑时留下重试标记，结束后自动再跑一轮。
+        _reputationRetryPending = true;
+        _ = CheckReputationsAsync();
     }
     private void RebuildView()
     {
@@ -1969,7 +1986,13 @@ public partial class MainForm : Form
                 return UnsignedRowColor;
 
             default:
-                // 签名正常（或者还没查出来）时，才轮到「已阻止」占用行底色。
+                // 签名正常（或者还没查出来）时，低置信 YARA 提示优先于「已阻止」，
+                // 但低于签名问题和强恶意命中。
+                if (item.RemoteVerdict == FileReputationVerdict.LowConfidence)
+                {
+                    return LowConfidenceReputationRowColor;
+                }
+
                 return item.IsBlocked ? BlockedRowColor : null;
         }
     }

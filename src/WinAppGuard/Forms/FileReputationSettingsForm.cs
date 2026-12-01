@@ -153,8 +153,8 @@ internal sealed class FileReputationSettingsForm : Form
         var notes = new Label
         {
             Text = Localizer.T(
-                "VirusTotal 公共 API 限制：4 请求/分钟、500 请求/天；不得用于商业产品或作为杀毒软件替代品。\n" +
-                "WinAppGuard 不会内置或共用 API key；key 使用当前 Windows 用户的 DPAPI 加密保存。"),
+                "VirusTotal 查询限流：10 请求/分钟、500 请求/天；VT 官方公共 API 配额可能更低，遇到 429 会暂停并提示。\n" +
+                "不得用于商业产品或作为杀毒软件替代品；WinAppGuard 不会内置或共用 API key；key 使用当前 Windows 用户的 DPAPI 加密保存。"),
             AutoSize = true,
             MaximumSize = new Size(590, 0),
             ForeColor = SystemColors.GrayText,
@@ -491,7 +491,7 @@ internal sealed class FileReputationSettingsForm : Form
                 Localizer.T(
                     "VirusTotal 查询会把你选中的文件 SHA256 发送到 virustotal.com。\n\n" +
                     "不会上传文件，不会发送路径、进程名或用户名；只有你点击「查询 VirusTotal」时才会联网。\n\n" +
-                    "公共 API 限制 4 请求/分钟、500 请求/天；结果是参考信息，不能替代杀毒软件。"),
+                    "本程序限流 10 请求/分钟、500 请求/天；VT 官方公共 API 配额可能更低，遇到 429 会暂停并提示。结果是参考信息，不能替代杀毒软件。"),
                 AppConstants.AppName,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);

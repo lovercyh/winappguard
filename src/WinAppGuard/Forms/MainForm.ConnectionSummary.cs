@@ -1,4 +1,5 @@
 using WinAppGuard.Core;
+using WinAppGuard.Diagnostics.Reputation;
 using WinAppGuard.Localization;
 using WinAppGuard.Models;
 
@@ -239,7 +240,9 @@ public sealed partial class MainForm
             {
                 row.DefaultCellStyle.BackColor = item.HasMaliciousReputation
                     ? MaliciousReputationRowColor
-                    : Color.Empty;
+                    : item.Representative.RemoteVerdict == FileReputationVerdict.LowConfidence
+                        ? LowConfidenceReputationRowColor
+                        : Color.Empty;
             }
         }
     }

@@ -8,7 +8,8 @@ namespace WinAppGuard.Diagnostics.Reputation;
 /// 6.3：VirusTotal v3 文件哈希查询。
 ///
 /// 只发 GET /files/{sha256}，不上传文件；API key 由调用方传入，客户端不保存。
-/// 公开 API 有 4 请求/分钟、500 请求/天的限制，调用方必须做缓存和限流。
+/// 6.4.3：本程序按 10 请求/分钟、500 请求/天限流；VT 官方公共 API 配额可能更低，
+/// 遇到 429 由调用方暂停并提示。
 /// </summary>
 public sealed class VirusTotalClient : IDisposable
 {

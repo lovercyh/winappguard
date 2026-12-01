@@ -84,6 +84,15 @@ internal static class WfpNativeMethods
     /// <summary>成功。</summary>
     internal const uint ERROR_SUCCESS = 0;
 
+    /// <summary>ERROR_ACCESS_DENIED：文件被 ACL / 安全软件拒绝访问。</summary>
+    internal const uint ERROR_ACCESS_DENIED = 5;
+
+    /// <summary>ERROR_SHARING_VIOLATION：文件被独占打开。</summary>
+    internal const uint ERROR_SHARING_VIOLATION = 32;
+
+    /// <summary>ERROR_LOCK_VIOLATION：文件区域被锁定。</summary>
+    internal const uint ERROR_LOCK_VIOLATION = 33;
+
     /// <summary>FWP_E_FILTER_NOT_FOUND：过滤器不存在。</summary>
     internal const uint FWP_E_FILTER_NOT_FOUND = 0x80320003;
 
@@ -444,7 +453,20 @@ internal static class WfpNativeMethods
             return "成功";
         }
 
-        var message = Marshal.GetExceptionForHR(unchecked((int)code))?.Message ?? "未知错误";
+        string message;
+
+        // Fwpm*  API 大多数返回 HRESULT，但 FwpmGetAppIdFromFileName0 等
+        // 会返回普通 Win32 错误码（例如 5 = ERROR_ACCESS_DENIED）。
+        // 直接对 5 调 GetExceptionForHR 会得到“未指定错误”，很误导。
+        if (code < 0x10000)
+        {
+            message = new System.ComponentModel.Win32Exception((int)code).Message;
+        }
+        else
+        {
+            message = Marshal.GetExceptionForHR(unchecked((int)code))?.Message ?? "未知错误";
+        }
+
         return $"0x{code:X8}（{message.Trim()}）";
     }
 

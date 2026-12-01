@@ -41,6 +41,40 @@ internal static class DevicePathMapper
         return devicePath;
     }
 
+    /// <summary>
+    /// 把盘符（<c>C:</c>）解析成设备路径（<c>\Device\HarddiskVolume8</c>）。
+    ///
+    /// 6.4.2：文件信誉/阻止规则的 AppID fallback 要用它把 DOS 路径转成
+    /// WFP 期望的设备路径。每次实时查询，避免程序启动后新挂载的盘符不在缓存里。
+    /// </summary>
+    internal static string? TryGetDeviceForDrive(string? drive)
+    {
+        if (string.IsNullOrEmpty(drive) || drive.Length < 2 || drive[1] != ':')
+        {
+            return null;
+        }
+
+        try
+        {
+            var builder = new StringBuilder(1024);
+            var length = QueryDosDeviceW(drive[..2], builder, (uint)builder.Capacity);
+
+            if (length == 0)
+            {
+                return null;
+            }
+
+            var device = builder.ToString();
+            return device.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase)
+                ? device
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static IReadOnlyList<(string Device, string Drive)> Build()
     {
         var result = new List<(string Device, string Drive)>();

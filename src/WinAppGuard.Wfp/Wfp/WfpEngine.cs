@@ -1203,6 +1203,8 @@ internal sealed class WfpEngine : IDisposable
         ThrowIfDisposed();
 
         var appIdPtr = IntPtr.Zero;
+        var appIdDataPtr = IntPtr.Zero;
+        var appIdFromApi = false;
         var weightPtr = IntPtr.Zero;
         var namePtr = IntPtr.Zero;
         var descriptionPtr = IntPtr.Zero;
@@ -1226,7 +1228,36 @@ internal sealed class WfpEngine : IDisposable
             if (exePath is not null)
             {
                 var appIdResult = WfpNativeMethods.FwpmGetAppIdFromFileName0(exePath, out appIdPtr);
-                if (appIdResult != WfpNativeMethods.ERROR_SUCCESS)
+
+                if (appIdResult == WfpNativeMethods.ERROR_SUCCESS)
+                {
+                    appIdFromApi = true;
+                }
+                else if (ShouldFallbackAppId(appIdResult)
+                         && AppIdBlobBuilder.IsFallbackTrusted
+                         && AppIdBlobBuilder.TryBuild(exePath) is { } fallbackAppId)
+                {
+                    // 6.4.2：文件被 DENY DELETE / 独占锁挡住时，API 读不了文件。
+                    // AppID 实测就是“小写设备路径 + UTF-16LE + NUL”，可以直接构造，
+                    // 不需要打开 exe。blob 结构与 API 返回的 FWP_BYTE_BLOB 一致。
+                    appIdDataPtr = Marshal.AllocHGlobal(fallbackAppId.Length);
+                    Marshal.Copy(fallbackAppId, 0, appIdDataPtr, fallbackAppId.Length);
+
+                    var fallbackBlob = new WfpNativeMethods.FwpByteBlob
+                    {
+                        Size = (uint)fallbackAppId.Length,
+                        Data = appIdDataPtr,
+                    };
+
+                    appIdPtr = Marshal.AllocHGlobal(
+                        Marshal.SizeOf<WfpNativeMethods.FwpByteBlob>());
+                    Marshal.StructureToPtr(fallbackBlob, appIdPtr, false);
+
+                    LocalLog.Warning(
+                        $"[WAG-WFP-010] FwpmGetAppIdFromFileName0 failed (0x{appIdResult:X8}); " +
+                        $"using device-path AppID fallback for {exePath}.");
+                }
+                else
                 {
                     throw new WfpException($"取程序身份（{exePath}）", appIdResult);
                 }
@@ -1371,7 +1402,22 @@ internal sealed class WfpEngine : IDisposable
         {
             if (appIdPtr != IntPtr.Zero)
             {
-                WfpNativeMethods.FwpmFreeMemory0(ref appIdPtr);
+                if (appIdFromApi)
+                {
+                    WfpNativeMethods.FwpmFreeMemory0(ref appIdPtr);
+                }
+                else
+                {
+                    // 自己分配的 FWP_BYTE_BLOB 结构体 + 数据缓冲区，不能用 FwpmFreeMemory0。
+                    Marshal.FreeHGlobal(appIdPtr);
+                    appIdPtr = IntPtr.Zero;
+                }
+            }
+
+            if (appIdDataPtr != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(appIdDataPtr);
+                appIdDataPtr = IntPtr.Zero;
             }
 
             if (conditionPtr != IntPtr.Zero)
@@ -1501,6 +1547,21 @@ internal sealed class WfpEngine : IDisposable
 
         return _ownerSid;
     }
+
+    /// <summary>
+    /// 6.4.2：哪些 AppID 读取错误值得尝试手动 blob？
+    ///
+    /// 只对“文件存在但打不开”的错误回退：
+    ///   - ACCESS_DENIED：DENY DELETE ACL / 安全软件过滤
+    ///   - SHARING_VIOLATION / LOCK_VIOLATION：被独占打开
+    ///
+    /// 文件不存在（2/3）不在这里回退 —— 那种情况路径可能已经失效，
+    /// 构造出的 blob 可能匹配不到进程，静默失效比报错更危险。
+    /// </summary>
+    private static bool ShouldFallbackAppId(uint code)
+        => code is WfpNativeMethods.ERROR_ACCESS_DENIED
+            or WfpNativeMethods.ERROR_SHARING_VIOLATION
+            or WfpNativeMethods.ERROR_LOCK_VIOLATION;
 
     /// <summary>
     /// 构造保护性安全描述符：SYSTEM + 所有者（3.4）。

@@ -16,10 +16,20 @@
     <AssemblyName>WinAppGuard.Core</AssemblyName>
     <RootNamespace>WinAppGuard</RootNamespace>
 
-    <Version>6.2.2</Version>
+    <Version>6.3.0</Version>
     <Company>lovercyh</Company>
     <Copyright>Copyright © 2026 lovercyh</Copyright>
+
+    <!-- 6.3: optional built-in abuse.ch Auth-Key (local secrets/abusech.key or CI secret). -->
+    <AbuseChAuthKey Condition="'$(AbuseChAuthKey)' == ''">$([System.Environment]::GetEnvironmentVariable('ABUSE_CH_AUTH_KEY'))</AbuseChAuthKey>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>AbuseChAuthKey</_Parameter1>
+      <_Parameter2>$(AbuseChAuthKey)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
 
   <ItemGroup>
     <!-- 受保护模式需要 ServicePaths / IServiceSigner / ServiceClient。 -->

@@ -51,6 +51,44 @@ public sealed class AppSettings
     public bool AuditDomainLookupEnabled { get; set; } = true;
 
     /// <summary>
+    /// 6.3：是否在连接列表里检查文件信誉（本地 SHA256 哈希库）。
+    /// 默认开启；只读文件、不联网。
+    /// </summary>
+    public bool FileReputationEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 6.3：是否允许用用户自己的 API key 查询 VirusTotal 哈希信誉。
+    /// 默认关闭；key 不存在 settings.json，而是 DPAPI 加密的独立文件。
+    /// </summary>
+    public bool VirusTotalEnabled { get; set; }
+
+    /// <summary>
+    /// 6.3：是否已经向用户说明过“VT 查询只发 SHA256、不上传文件”。
+    /// </summary>
+    public bool VirusTotalNoticeShown { get; set; }
+
+    /// <summary>
+    /// 6.3：是否启用 abuse.ch YARAify 哈希查询（默认开启，但仍只在用户点击查询时联网）。
+    /// </summary>
+    public bool YaraifyEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 6.3：是否启用 abuse.ch MalwareBazaar 哈希查询（默认开启，但仍只在用户点击查询时联网）。
+    /// </summary>
+    public bool MalwareBazaarEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 6.3：abuse.ch 两个开关是否已经应用过“默认开启”的一次性迁移。
+    /// 旧设置文件没有这个字段时，会在启动时把两个开关设为 true 并写回。
+    /// </summary>
+    public bool AbuseChDefaultsApplied { get; set; }
+
+    /// <summary>
+    /// 6.3：是否已经向用户说明过 abuse.ch 查询只发 SHA256。
+    /// </summary>
+    public bool AbuseChNoticeShown { get; set; }
+
+    /// <summary>
     /// 审计记录是否开启。默认**开启**；关闭后不再产生任何审计记录。
     /// （已存在的记录不受影响，由「立即清空」单独处理。）
     /// </summary>

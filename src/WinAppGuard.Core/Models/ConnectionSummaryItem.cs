@@ -101,6 +101,12 @@ public sealed class ConnectionSummaryItem
 
     public string SignatureText => Representative.SignatureText;
 
+    /// <summary>6.3：文件信誉列的短文本（取代表连接）。</summary>
+    public string ReputationText => Representative.ReputationText;
+
+    /// <summary>6.3：文件信誉列的悬停提示。</summary>
+    public string ReputationTooltip => Representative.ReputationTooltip;
+
     /// <summary>远端地址列的悬停提示：把组内实际端点列出来，最多 8 个。</summary>
     public string EndpointsTooltip
     {

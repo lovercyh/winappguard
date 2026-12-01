@@ -19686,9 +19686,10 @@ internal static class Program
     /// 一旦出现预期之外的类型（HttpClient / Dns / SslStream 之类），
     /// 就说明有人在别处新增了联网路径，必须解释清楚才能放行。
     ///
-    /// 预期清单里的类型只允许出现在 Core/IpOwnershipLookup.cs —— 这是设计约定。
+    /// 预期清单里的类型只允许出现在 Core/IpOwnershipLookup.cs 和
+    /// Core/Diagnostics/Reputation/*Client.cs（VirusTotal / YARAify / MalwareBazaar）—— 这是设计约定。
     /// 元数据本身看不出「哪个文件用了它」，所以这里只报事实，
-    /// 由 --ownership-test 和资源监视器交叉验证「联网只发生在一处」。
+    /// 由 --ownership-test 和资源监视器交叉验证「联网只发生在这些出口」。
     ///
     /// 注意：System.Net.IPAddress / IPEndPoint / AddressFamily 这类是**纯数据类型**，
     /// 只用来把连接表里的字节格式化成可读地址，本身不会发起任何连接。
@@ -19713,6 +19714,8 @@ internal static class Program
 
         // 预期中的联网类型：IP 归属查询（Core/IpOwnershipLookup.cs）需要它们。
         // 6.0.4：局域网设备扫描只用在本机 /24，不扫公网。
+        // 6.3：VirusTotal / abuse.ch 哈希查询（Core/Diagnostics/Reputation/*Client.cs），
+        //      只在用户启用并点击对应查询按钮时调用。
         var expectedNetworkTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "System.Net.Sockets.TcpClient",
@@ -19721,6 +19724,23 @@ internal static class Program
             "System.Net.Sockets.UdpClient",
             "System.Net.Sockets.UdpReceiveResult",
             "System.Net.Http.HttpClient",
+            "System.Net.Http.HttpCompletionOption",
+            "System.Net.Http.HttpContent",
+            "System.Net.Http.FormUrlEncodedContent",
+            "System.Net.Http.StringContent",
+            "System.Net.Http.HttpMessageHandler",
+            "System.Net.Http.HttpMessageInvoker",
+            "System.Net.Http.HttpMethod",
+            "System.Net.Http.HttpRequestException",
+            "System.Net.Http.HttpRequestMessage",
+            "System.Net.Http.HttpResponseMessage",
+            "System.Net.HttpStatusCode",
+            "System.Net.Http.Headers.HttpHeaders",
+            "System.Net.Http.Headers.HttpHeaderValueCollection`1",
+            "System.Net.Http.Headers.HttpRequestHeaders",
+            "System.Net.Http.Headers.HttpResponseHeaders",
+            "System.Net.Http.Headers.ProductInfoHeaderValue",
+            "System.Net.Http.Headers.RetryConditionHeaderValue",
             "System.Net.Dns",
             "System.Net.IPHostEntry",
             "System.Net.NetworkInformation.Ping",
@@ -19804,8 +19824,9 @@ internal static class Program
             .ToList();
 
         W();
-        W("    预期清单（IP 归属查询所需，只允许出现在 Core/IpOwnershipLookup.cs）：");
+        W("    预期清单（IP 归属查询 + 可选 VirusTotal / abuse.ch 哈希查询）：");
         W("      System.Net.Sockets.TcpClient / NetworkStream / Socket");
+        W("      System.Net.Http.HttpClient（VirusTotal / YARAify / MalwareBazaar：只在用户启用并点击查询时调用）");
         W();
         W("    只读本机网络配置（标 ·，不发包、不建立连接）：");
         W("      System.Net.NetworkInformation.NetworkInterface / IPInterfaceProperties /");

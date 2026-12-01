@@ -35,6 +35,29 @@ WinAppGuard 5.0 整体按 **GNU General Public License v2.0** 发布，见根目
     可能需要由 Spamhaus 管理的订阅；发布前请核对条款与授权；
   - 安装后随包说明位于 `%ProgramData%\WinAppGuard\threatfox\NOTICE.txt`。
 
+## Gen Threat Labs（IOC 哈希）
+
+- 项目：https://github.com/gendigitalinc/ioc
+- 用途：本地文件 SHA256 信誉库（`third_party/ioc-hashes/hashes.tsv.gz`）
+- 内容：从 `samples.md5/sha1/sha256` 派生的哈希文本，不包含样本、源码或二进制
+- 许可证：Detection Rule License 1.1（DRL-1.1）
+  - https://github.com/SigmaHQ/Detection-Rule-License
+- 署名：Gen Threat Labs；分发或告警命中时保留来源名称和仓库链接
+- 说明：Gen 数据作为可选来源，本地命中时显示 `Gen Threat Labs` / 家族名
+
+## abuse.ch YARAify / MalwareBazaar
+
+- YARAify：https://yaraify.abuse.ch/ ，API：https://yaraify-api.abuse.ch/
+- MalwareBazaar：https://bazaar.abuse.ch/ ，API：https://mb-api.abuse.ch/
+- 用途：可选的文件 SHA256 信誉查询（YARA/ClamAV 命中、样本元数据）；只发哈希，不上传文件
+- 认证：abuse.ch Auth-Key（用户自备；构建可选用内置 key）
+- 条款：
+  - 社区 API 按 fair use 提供；查询量应合理，超量可能被限制
+  - MalwareBazaar 商业使用可能需要 Spamhaus 付费订阅
+  - YARAify 数据按 CC0；API 仍按 fair use
+  - https://abuse.ch/terms-of-use/
+- 说明：内置 key 会进入公开二进制并可被提取；建议用户使用自己的 Auth-Key。
+
 ## IEEE OUI（厂商前缀表）
 
 - 来源：https://standards-oui.ieee.org/oui/oui.csv（MA-L 公开注册表）

@@ -378,6 +378,16 @@ public partial class MainForm : Form
         _ipOwnershipService.ResultsUpdated += OnOwnershipResultsUpdated;
         _ipOwnershipService.IsEnabled = _settings.IpOwnershipEnabled;
 
+        // 6.3：abuse.ch 两个查询默认开启。旧设置文件没有该字段时做一次性迁移；
+        // 之后用户自己关掉就不会再被覆盖。
+        if (!_settings.AbuseChDefaultsApplied)
+        {
+            _settings.YaraifyEnabled = true;
+            _settings.MalwareBazaarEnabled = true;
+            _settings.AbuseChDefaultsApplied = true;
+            _settings.Save();
+        }
+
         // 把设置里的开关状态填到界面上。
         // 用 _loadingSettings 挡住 CheckedChanged —— 那是给「用户操作」用的，
         // 启动时的一次填充不该写文件、也不该记日志。
@@ -957,19 +967,20 @@ public partial class MainForm : Form
         //    （用户实际报过这个 bug）。放在最后一列只影响表格最右边缘，没人会去拖那里。
         // 3.5：加了「上传 / 下载 / 总计」三列，其它列再收窄一点，
         // 保证 1180 宽的默认窗口仍然放得下（流量是本次运行的近似值，列头保持短）。
-        AddConnectionColumn("程序名", nameof(TcpConnectionItem.ProcessName), 105, sortable: true);
-        AddConnectionColumn("程序路径", nameof(TcpConnectionItem.ProcessPathText), 90);
+        AddConnectionColumn("程序名", nameof(TcpConnectionItem.ProcessName), 95, sortable: true);
+        AddConnectionColumn("程序路径", nameof(TcpConnectionItem.ProcessPathText), 80);
         AddConnectionColumn("PID", nameof(TcpConnectionItem.Pid), 50, sortable: true);
-        AddConnectionColumn("本地端口", nameof(TcpConnectionItem.LocalPortText), 70, sortable: true);
-        AddConnectionColumn("远程 IP", nameof(TcpConnectionItem.RemoteAddressText), 110, sortable: true);
-        AddConnectionColumn("远程端口", nameof(TcpConnectionItem.RemotePortText), 70, sortable: true);
-        AddConnectionColumn("状态", nameof(TcpConnectionItem.StateText), 80, sortable: true);
+        AddConnectionColumn("本地端口", nameof(TcpConnectionItem.LocalPortText), 65, sortable: true);
+        AddConnectionColumn("远程 IP", nameof(TcpConnectionItem.RemoteAddressText), 95, sortable: true);
+        AddConnectionColumn("远程端口", nameof(TcpConnectionItem.RemotePortText), 65, sortable: true);
+        AddConnectionColumn("状态", nameof(TcpConnectionItem.StateText), 70, sortable: true);
         AddConnectionColumn("协议", nameof(TcpConnectionItem.Protocol), 50);
         AddConnectionColumn("上传", nameof(TcpConnectionItem.TrafficOutText), 60, sortable: true);
         AddConnectionColumn("下载", nameof(TcpConnectionItem.TrafficInText), 60, sortable: true);
-        AddConnectionColumn("总计", nameof(TcpConnectionItem.TrafficTotalText), 65, sortable: true);
-        AddConnectionColumn("阻止状态", nameof(TcpConnectionItem.BlockStateText), 70);
+        AddConnectionColumn("总计", nameof(TcpConnectionItem.TrafficTotalText), 60, sortable: true);
+        AddConnectionColumn("阻止状态", nameof(TcpConnectionItem.BlockStateText), 60);
         AddConnectionColumn("放行", nameof(TcpConnectionItem.WhitelistText), 110);
+        AddConnectionColumn("信誉", nameof(TcpConnectionItem.ReputationText), 64);
         AddConnectionColumn("数字签名", nameof(TcpConnectionItem.SignatureText), 70, fill: true, minWidth: 70);
 
         // 流量列的悬停提示：必须写明「仅 TCP / 近似值」，不能让人当精确账单。
@@ -990,6 +1001,15 @@ public partial class MainForm : Form
 
         // 状态栏也挂一条：用户没注意到列头悬停时，至少还有一个地方能看到这个边界。
         _summaryLabel.ToolTipText = trafficTip;
+
+        // 6.3：文件信誉入口。放在菜单最前面，和“阻止/允许”分开。
+        var fileReputationItem = new ToolStripMenuItem(Localizer.T("检查文件信誉…"))
+        {
+            Name = "_menuFileReputation",
+        };
+        fileReputationItem.Click += OnCheckFileReputationClick;
+        _gridContextMenu.Items.Insert(0, fileReputationItem);
+        _gridContextMenu.Items.Insert(1, new ToolStripSeparator());
 
         _connectionSource.DataSource = _connections;
         _connectionGrid.DataSource = _connectionSource;
@@ -1683,9 +1703,20 @@ public partial class MainForm : Form
     {
         var view = ConnectionFilter.Apply(_scannedConnections, _searchKeyword, _sortColumn, _sortAscending);
 
-        _connections.Clear();
-        _connections.AddRange(view);
-        RebuildSummaryView();
+        // 6.3 fix: 列表在绑定状态下 Clear/AddRange 时，DataGridView 可能仍在用旧行索引
+        // 取 GetError(rowIndex)，抛 IndexOutOfRangeException。暂停绑定直到数据完整。
+        _connectionSource.SuspendBinding();
+
+        try
+        {
+            _connections.Clear();
+            _connections.AddRange(view);
+            RebuildSummaryView();
+        }
+        finally
+        {
+            _connectionSource.ResumeBinding();
+        }
     }
 
     /// <summary>
@@ -1841,6 +1872,7 @@ public partial class MainForm : Form
     {
         // 签名列的列名，用于定位单元格。用列名而不是硬编码索引，列顺序变了也不会错。
         var signatureColumnIndex = _connectionGrid.Columns[nameof(TcpConnectionItem.SignatureText)]?.Index ?? -1;
+        var reputationColumnIndex = _connectionGrid.Columns[nameof(TcpConnectionItem.ReputationText)]?.Index ?? -1;
         var whitelistColumnIndex = _connectionGrid.Columns[nameof(TcpConnectionItem.WhitelistText)]?.Index ?? -1;
         var pathColumnIndex = _connectionGrid.Columns[nameof(TcpConnectionItem.ProcessPathText)]?.Index ?? -1;
 
@@ -1861,6 +1893,12 @@ public partial class MainForm : Form
             if (signatureColumnIndex >= 0 && !string.IsNullOrEmpty(item.SignatureTooltip))
             {
                 row.Cells[signatureColumnIndex].ToolTipText = item.SignatureTooltip;
+            }
+
+            // 文件信誉列：短文本 + 完整哈希/来源提示。
+            if (reputationColumnIndex >= 0 && !string.IsNullOrEmpty(item.ReputationTooltip))
+            {
+                row.Cells[reputationColumnIndex].ToolTipText = item.ReputationTooltip;
             }
 
             // 「放行」列同理：单元格里只放得下短文本，三档的**完整含义**放悬停提示里。
@@ -3225,6 +3263,7 @@ public partial class MainForm : Form
 
             ApplyTrafficSnapshot(connections, traffic.Traffic, traffic.Supported);
             ApplyCachedSignatures(connections);
+            ApplyCachedReputations(connections);
 
             // 关键顺序：先在旧数据还在的时候抓取选中项，再替换列表。
             // 反过来的话，列表一旦变短就会越界崩溃。
@@ -3245,6 +3284,7 @@ public partial class MainForm : Form
             // 列表已经显示出来了，签名在后台慢慢补。
             // 放最后调用是为了不让它拖慢"列表出现"这件事。
             _ = CheckSignaturesAsync();
+            _ = CheckReputationsAsync();
 
             // 归属信息同样在后台补：Request 立即返回，不阻塞界面。
             RequestOwnershipForVisibleConnections();

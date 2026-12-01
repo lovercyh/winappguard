@@ -1,0 +1,13 @@
+{
+    "formatVersion":  1,
+    "generatedUtc":  "2026-11-30 14:07:26",
+    "threatFoxSourceUtc":  "2026-11-28 13:05:07 UTC",
+    "threatFoxMinConfidence":  50,
+    "genCommit":  "b57947eaa31d194eec787e082456c94064813a34",
+    "total":  54557,
+    "threatfox":  51027,
+    "gen":  3530,
+    "file":  "hashes.tsv.gz",
+    "bytes":  2478686,
+    "sha256":  "E06CF0DA29161078E5D5E920607BBA53EA2BA2142182E95DECC3CE880D62212F"
+}

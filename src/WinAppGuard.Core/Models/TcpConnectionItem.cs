@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using WinAppGuard.Diagnostics.Reputation;
 using WinAppGuard.Localization;
 
 namespace WinAppGuard.Models;
@@ -54,6 +55,18 @@ public sealed class TcpConnectionItem
     /// 由界面在后台线程填充（检查很慢，要算文件哈希、验证证书链），扫描器本身不设置这个值。
     /// </summary>
     public SignatureInfo Signature { get; set; } = SignatureInfo.None;
+
+    /// <summary>6.3：文件 SHA256（界面后台计算，扫描器本身不设置）。</summary>
+    public string? Sha256 { get; set; }
+
+    /// <summary>6.3：本地哈希库命中（ThreatFox / Gen Threat Labs）。</summary>
+    public HashMatch? LocalReputation { get; set; }
+
+    /// <summary>6.3：信誉检查进行中。</summary>
+    public bool IsReputationChecking { get; set; }
+
+    /// <summary>6.3：无法读取/超时等错误；为空表示没有错误。</summary>
+    public string? ReputationError { get; set; }
 
     /// <summary>
     /// 4.6：签名正在后台检查中。界面据此显示“检查中…”，
@@ -193,6 +206,72 @@ public sealed class TcpConnectionItem
 
     /// <summary>数字签名列的悬停提示，显示完整结论。</summary>
     public string SignatureTooltip => Signature.Detail;
+
+    /// <summary>
+    /// 6.3：文件信誉列的短文本。
+    ///
+    /// “已知恶意”只代表本地哈希库命中，不代表签名结论；
+    /// “未知”也不代表安全，完整说明放在悬停提示里。
+    /// </summary>
+    public string ReputationText
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(ProcessPath))
+            {
+                return "—";
+            }
+
+            if (LocalReputation is { } match)
+            {
+                return match.Source == "gen"
+                    ? Localizer.T("情报命中")
+                    : Localizer.T("已知恶意");
+            }
+
+            if (IsReputationChecking)
+            {
+                return Localizer.T("检查中…");
+            }
+
+            if (!string.IsNullOrEmpty(ReputationError))
+            {
+                return Localizer.T("无法读取");
+            }
+
+            return string.IsNullOrEmpty(Sha256) ? "—" : Localizer.T("未知");
+        }
+    }
+
+    /// <summary>6.3：文件信誉列的悬停提示。</summary>
+    public string ReputationTooltip
+    {
+        get
+        {
+            if (LocalReputation is { } match)
+            {
+                var source = match.Source == "gen" ? "Gen Threat Labs" : "ThreatFox";
+
+                if (Localizer.IsEnglish)
+                {
+                    return $"Source: {source}\nFamily: {match.Family}\nType: {match.ThreatType}\n"
+                           + $"Confidence: {match.Confidence}%\nSHA256: {match.Sha256}";
+                }
+
+                return $"来源：{source}\n家族：{match.Family}\n类型：{match.ThreatType}\n"
+                       + $"置信度：{match.Confidence}%\nSHA256：{match.Sha256}";
+            }
+
+            if (!string.IsNullOrEmpty(Sha256))
+            {
+                return Localizer.IsEnglish
+                    ? $"SHA256: {Sha256}\nNo local match (unknown is not safe)."
+                    : $"SHA256：{Sha256}\n本地库没有记录（未知不等于安全）。";
+            }
+
+            return ReputationError ?? string.Empty;
+        }
+    }
 
     /// <summary>
     /// 「远程 IP」列的悬停提示，显示该地址的归属（国家/地区、运营商 AS）。

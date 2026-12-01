@@ -84,6 +84,8 @@ public sealed partial class MainForm
 
     private void UpdateProgramProfilePage(ServiceStatus? status)
     {
+        _lastProgramProfiles = status?.ProgramProfiles;
+
         if (_profileGrid is null || _profileGrid.IsDisposed)
         {
             return;

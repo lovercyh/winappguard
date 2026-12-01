@@ -33,6 +33,9 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
+# 6.3: local API keys (never commit)
+secrets/
+
 # 本机下载的原始规则库（Sigma 等），不随仓库提交
 rules/
 

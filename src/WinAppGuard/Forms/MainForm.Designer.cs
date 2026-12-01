@@ -126,6 +126,7 @@ partial class MainForm
     private Label _logPathLabel = null!;
     private Button _openLogFolderButton = null!;
     private Button _diagnosticBundleButton = null!;
+    private Button _fileReputationSettingsButton = null!;
     private CheckBox _checkRevocationCheckBox = null!;
     private CheckBox _checkIpOwnershipCheckBox = null!;
     private Panel _privacyScrollHost = null!;
@@ -183,6 +184,8 @@ partial class MainForm
             // Dispose 不等待正在飞的查询 —— 那会让退出卡住；
             // 后台线程是线程池线程，不会阻止进程退出。
             _ipOwnershipService.Dispose();
+            _vtQueryService?.Dispose();
+            _abuseChQueryService?.Dispose();
 
             components?.Dispose();
         }
@@ -282,6 +285,7 @@ partial class MainForm
         _logPathLabel = new Label();
         _openLogFolderButton = new Button();
         _diagnosticBundleButton = new Button();
+        _fileReputationSettingsButton = new Button();
         _checkRevocationCheckBox = new CheckBox();
         _checkIpOwnershipCheckBox = new CheckBox();
         _privacyScrollHost = new Panel();
@@ -376,8 +380,9 @@ partial class MainForm
         _safetyNoticeLabel.Size = new Size(1120, 20);
         _safetyNoticeLabel.TabIndex = 1;
         // ⚠️ 这里的措辞必须和实际行为一致。
-        // 有三处会联网：IP 归属查询（本程序自己的代码）、证书吊销检查
-        // （Windows 证书服务代表程序发起）、域名推测（读 DNS 缓存，必要时向本机 DNS 补查询）。
+        // 有五处会联网：IP 归属查询（本程序自己的代码）、证书吊销检查
+        // （Windows 证书服务代表程序发起）、域名推测（读 DNS 缓存，必要时向本机 DNS 补查询）、
+        // VirusTotal 文件信誉与 abuse.ch 文件信誉（默认关闭，用户自备 key，只发 SHA256）。
         // 不能写「本程序不访问网络」，那是在骗用户。
         //
         // 2.0 起工具不再使用 Windows 防火墙，规则全部落在 WFP 的专属子层里；
@@ -1277,13 +1282,17 @@ partial class MainForm
         _privacyLabel.Size = new Size(600, 60);
         _privacyLabel.TabIndex = 0;
         _privacyLabel.Text =
-            "本程序有三处会联网，都可以关掉：\r\n" +
+            "本程序有五处会联网，都可以关掉：\r\n" +
             "· IP 归属查询（默认开启，本页可关）：把远程 IP 发到 whois.cymru.com 查归属；" +
             "只发远程 IP，不发进程名、路径、端口等本机信息，局域网和本机地址不会发出。\r\n" +
             "· 证书吊销检查（默认开启，本页可关）：Windows 证书服务代表本程序查询 CA 服务器。\r\n" +
             "· 域名推测（默认开启，「记录」页可关）：读本机 DNS 缓存标注域名；" +
             "缓存缺失且条目过期时可能补发一次查询，关掉后完全不发包。\r\n" +
-            "三处都关掉之后不再产生任何网络流量；日志只写在本机下面这个目录里，不会发送到任何地方：";
+            "· VirusTotal 文件信誉（默认关闭，「文件信誉…」里可开）：只把文件 SHA256 发到 virustotal.com，" +
+            "不上传文件；只有你点击「查询 VirusTotal」时才发。\r\n" +
+            "· abuse.ch 文件信誉（默认开启，「文件信誉…」里可关）：只把文件 SHA256 发到 yaraify-api.abuse.ch / " +
+            "mb-api.abuse.ch，不上传文件；只有你点击「查询 abuse.ch」时才发。\r\n" +
+            "五处都关掉之后不再产生任何网络流量；日志只写在本机下面这个目录里，不会发送到任何地方：";
 
         _privacyBottomPanel.Dock = DockStyle.Bottom;
         _privacyBottomPanel.Height = 138;
@@ -1292,6 +1301,7 @@ partial class MainForm
         _privacyBottomPanel.Controls.Add(_logPathLabel);
         _privacyBottomPanel.Controls.Add(_openLogFolderButton);
         _privacyBottomPanel.Controls.Add(_diagnosticBundleButton);
+        _privacyBottomPanel.Controls.Add(_fileReputationSettingsButton);
         _privacyBottomPanel.Controls.Add(_checkRevocationCheckBox);
         _privacyBottomPanel.Controls.Add(_checkIpOwnershipCheckBox);
 
@@ -1318,6 +1328,14 @@ partial class MainForm
         _diagnosticBundleButton.Text = "生成诊断包…";
         _diagnosticBundleButton.UseVisualStyleBackColor = true;
         _diagnosticBundleButton.Click += OnDiagnosticBundleClick;
+
+        _fileReputationSettingsButton.Location = new Point(370, 26);
+        _fileReputationSettingsButton.Name = "_fileReputationSettingsButton";
+        _fileReputationSettingsButton.Size = new Size(170, 30);
+        _fileReputationSettingsButton.TabIndex = 3;
+        _fileReputationSettingsButton.Text = "文件信誉…";
+        _fileReputationSettingsButton.UseVisualStyleBackColor = true;
+        _fileReputationSettingsButton.Click += OnFileReputationSettingsClick;
 
         // 默认勾选：吊销状态查得准。代价是会有网络流量，界面上已经说清楚了。
         _checkRevocationCheckBox.AutoSize = true;
@@ -1476,11 +1494,13 @@ partial class MainForm
         _toolTip.SetToolTip(_showOwnerlessCheckBox,
             "没有归属进程（PID 为 0）的连接无法显示程序名，也无法为它创建防火墙规则。\n默认不显示。");
         _toolTip.SetToolTip(_safetyNoticeLabel,
-            "本程序会主动联网的三处，以及各自的开关位置：\n" +
+            "本程序会主动联网的五处，以及各自的开关位置：\n" +
             "1) IP 归属查询 —— 「设置」页 → 数据与隐私；\n" +
             "2) 证书吊销检查 —— 「设置」页 → 数据与隐私；\n" +
-            "3) 域名推测 —— 「记录」页 → 「域名推测（会向本机 DNS 服务器发查询）」。\n" +
-            "三处都关掉之后，本程序不再产生任何网络流量。");
+            "3) 域名推测 —— 「记录」页 → 「域名推测（会向本机 DNS 服务器发查询）」；\n" +
+            "4) VirusTotal 文件信誉 —— 「设置」页 → 数据与隐私 → 文件信誉…（默认关闭，只发 SHA256，不上传文件）；\n" +
+            "5) abuse.ch 文件信誉（YARAify / MalwareBazaar） —— 同上（默认开启，只发 SHA256，不上传文件；只在点击时联网）。\n" +
+            "五处都关掉之后，本程序不再产生任何网络流量。");
         _toolTip.SetToolTip(_openSourceLink,
             "WinAppGuard 是开源软件（MIT 许可证）。\n" +
             "源码公开，可以自行审计、自行构建；点这里打开 GitHub 仓库。\n" +

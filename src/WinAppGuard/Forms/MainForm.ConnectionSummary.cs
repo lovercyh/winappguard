@@ -162,8 +162,19 @@ public sealed partial class MainForm
             _summarySortColumn,
             _summarySortAscending);
 
-        _connectionSummary.Clear();
-        _connectionSummary.AddRange(view);
+        // 6.3 fix: 清空/填充绑定列表时暂停 BindingSource，
+        // 否则表格可能在半更新状态下按旧行索引取错误图标并抛 IndexOutOfRangeException。
+        _connectionSummarySource.SuspendBinding();
+
+        try
+        {
+            _connectionSummary.Clear();
+            _connectionSummary.AddRange(view);
+        }
+        finally
+        {
+            _connectionSummarySource.ResumeBinding();
+        }
     }
 
     /// <summary>重新绑定汇总表，并尽量恢复原来选中的程序。</summary>
@@ -303,6 +314,7 @@ public sealed partial class MainForm
     {
         var remoteColumn = _connectionSummaryGrid.Columns[nameof(ConnectionSummaryItem.RemoteEndpointCountText)];
         var pathColumn = _connectionSummaryGrid.Columns[nameof(ConnectionSummaryItem.ProcessPathText)];
+        var reputationColumn = _connectionSummaryGrid.Columns[nameof(ConnectionSummaryItem.ReputationText)];
 
         foreach (DataGridViewRow row in _connectionSummaryGrid.Rows)
         {
@@ -319,6 +331,11 @@ public sealed partial class MainForm
             if (pathColumn is not null)
             {
                 row.Cells[pathColumn.Index].ToolTipText = item.ProcessPathText;
+            }
+
+            if (reputationColumn is not null && !string.IsNullOrEmpty(item.ReputationTooltip))
+            {
+                row.Cells[reputationColumn.Index].ToolTipText = item.ReputationTooltip;
             }
         }
     }

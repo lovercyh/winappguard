@@ -11,7 +11,7 @@
 WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a program list, it shows the
 **TCP connections that are online right now** — start from “which program is online”, end at “blocked”.
 
-> **Current release: 6.2.2**
+> **Current release: 6.3.0**
 >
 > - **Process context & profiles**: Kernel-Process ETW on by default, PID + start-time attribution with PID reuse; per-program alert count, EWMA, cold start, service instance and LOLBin, metadata only.
 > - **ThreatFox & confidence**: bundled ThreatFox snapshot matched on IPs, domains and hashes; Suricata uses datasets instead of per-indicator rules (curated profile ~430 MB); alerts show 0–100 confidence and can be filtered.
@@ -78,20 +78,27 @@ WinAppGuard is a Windows firewall built on WFP. Instead of making you browse a p
 - ❌ Anti-port-scan reads inbound TCP SYN headers only; DNS security only sees IPv4 UDP 53; IPv6 neighbour detection
   alerts by default and NDP is not blocked.
 - ❌ It does **not** block critical system processes (`lsass.exe`, `svchost.exe`, itself, …).
-- ⚠️ It **does use the network** for three explicit purposes; no telemetry, statistics or update checks. See below.
+- ⚠️ It **does use the network** for five explicit purposes (VirusTotal is off by default; abuse.ch file reputation is on by default but only queries when you click); no telemetry, statistics or update checks. See below.
 
 ## Network and privacy
 
-There are exactly three network uses, **all enabled by default and all switchable in the UI**:
+There are five network uses: the first three and abuse.ch file reputation are enabled by default; VirusTotal is off by default.
+All are switchable in the UI:
 
 | Purpose | What is sent | Destination | Where to turn it off |
 |---|---|---|---|
 | IP ownership lookup | remote IP only | `whois.cymru.com:43` | Settings → Data & privacy |
 | Certificate revocation | CRL / OCSP query | the certificate's CA | Settings → Data & privacy |
 | Domain guess | names already in the system DNS cache | local DNS server | Records page switch |
+| VirusTotal file reputation (optional) | file SHA256 only; no file upload | `virustotal.com` | Settings → Data & privacy → File reputation… |
+| abuse.ch file reputation (on by default) | file SHA256 only; no file upload | `yaraify-api.abuse.ch` / `mb-api.abuse.ch` | Settings → Data & privacy → File reputation… |
 
-With all three off, the program generates **no network traffic**. The IP lookup never sends process names, paths, PIDs or
+With all five off, the program generates **no network traffic**. The IP lookup never sends process names, paths, PIDs or
 ports; LAN, loopback and link-local addresses are filtered before sending. A one-time notice is shown on first run.
+
+abuse.ch uses the built-in Auth-Key or your own; a SHA256 is sent only when you click “Query abuse.ch”.
+VirusTotal sends a SHA256 only after you enter your own API key, enable the feature and click “Query VirusTotal”.
+Neither sends paths, process names or user names, and neither uploads files.
 
 ## Command line
 

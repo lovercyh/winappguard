@@ -24,6 +24,23 @@ $selfCheck  = Join-Path $root 'tools\SelfCheck\SelfCheck.csproj'
 $selfCheckOut = Join-Path $root 'build\_selfcheck'
 $distTools  = Join-Path $root 'dist-tools'
 
+# 6.3: optional built-in abuse.ch Auth-Key for the public build.
+# Keep the key out of git: put it in secrets/abusech.key (ignored) or set ABUSE_CH_AUTH_KEY.
+$abuseKeyFile = Join-Path $root 'secrets\abusech.key'
+if (Test-Path $abuseKeyFile) {
+    $env:ABUSE_CH_AUTH_KEY = (Get-Content $abuseKeyFile -Raw -Encoding UTF8).Trim()
+}
+if ([string]::IsNullOrWhiteSpace($env:ABUSE_CH_AUTH_KEY)) {
+    Write-Warning 'ABUSE_CH_AUTH_KEY is not set; abuse.ch providers will require a user key.'
+} else {
+    Write-Host '==> abuse.ch Auth-Key: embedded at build time (value not printed)'
+}
+
+# The key is an MSBuild/assembly metadata input, not a source file.
+# Always rebuild Core: removing the key must also remove stale metadata.
+Remove-Item (Join-Path $root 'src\WinAppGuard.Core\obj\Release') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $root 'src\WinAppGuard.Core\bin\Release') -Recurse -Force -ErrorAction SilentlyContinue
+
 Write-Host '==> 清理旧的输出目录'
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 if (Test-Path $distDir)    { Remove-Item $distDir    -Recurse -Force }

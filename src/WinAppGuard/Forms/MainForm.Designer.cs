@@ -1523,7 +1523,7 @@ partial class MainForm
             "5) abuse.ch 文件信誉（YARAify / MalwareBazaar） —— 同上（默认开启，只发 SHA256，不上传文件；只在点击时联网）。\n" +
             "五处都关掉之后，本程序不再产生任何网络流量。");
         _toolTip.SetToolTip(_openSourceLink,
-            "WinAppGuard 是开源软件（MIT 许可证）。\n" +
+            "WinAppGuard 是开源软件（GPL-2.0 许可证）。\n" +
             "源码公开，可以自行审计、自行构建；点这里打开 GitHub 仓库。\n" +
             "程序不会因为这一行文字而联网 —— 只有你点击时才会打开浏览器。");
         _toolTip.SetToolTip(_autoRefreshCheckBox,

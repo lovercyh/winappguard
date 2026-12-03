@@ -88,6 +88,12 @@ public sealed class ServiceRequest
     /// <summary>暂停 / 继续精确流量统计（null = 不改）。只对本次服务运行有效。</summary>
     public bool? TrafficPaused { get; set; }
 
+    /// <summary>6.4.6：只抓默认路由网卡（true）或全部活动网卡（false）；null = 不改。</summary>
+    public bool? TrafficDefaultRouteOnly { get; set; }
+
+    /// <summary>6.4.6：手动指定的 Npcap 设备名（\Device\NPF_{GUID}）；null = 自动/全部。</summary>
+    public string? TrafficDeviceName { get; set; }
+
     // ---- 4.2：局域网 ----
 
     /// <summary>修改局域网设置（null = 不改）。</summary>
@@ -969,8 +975,29 @@ public sealed class TrafficStatusDto
     /// <summary>最近一次测得的包速率（包/秒）。</summary>
     public long Pps { get; set; }
 
-    /// <summary>累计 pcap 丢包数（0 = 数据完整）。</summary>
+    /// <summary>最近一个统计区间的 pcap 丢包数（0 = 数据完整）。</summary>
     public long Dropped { get; set; }
+
+    /// <summary>6.4.6：最近一个区间的抓包丢包比例（0–100）。</summary>
+    public double DropPercent { get; set; }
+
+    /// <summary>6.4.6：最近一个区间收到的包数。</summary>
+    public long Received { get; set; }
+
+    /// <summary>6.4.6：最近一个区间的网卡/驱动丢包数（ps_ifdrop）。</summary>
+    public long InterfaceDropped { get; set; }
+
+    /// <summary>6.4.6：部分网卡采集失败，整体仍在采集。</summary>
+    public bool Degraded { get; set; }
+
+    /// <summary>6.4.6：参与采集的网卡数。</summary>
+    public int AdapterCount { get; set; }
+
+    /// <summary>6.4.6：失败/已移除的网卡数。</summary>
+    public int FailedAdapterCount { get; set; }
+
+    /// <summary>6.4.6：每张网卡的状态和区间丢包。</summary>
+    public List<TrafficAdapterStatusDto>? Adapters { get; set; }
 
     /// <summary>是否因速率过高启用了采样（此时数值是估算）。</summary>
     public bool Sampled { get; set; }
@@ -980,6 +1007,27 @@ public sealed class TrafficStatusDto
 
     /// <summary>不可用时给界面看的原因。</summary>
     public string? LastError { get; set; }
+}
+
+/// <summary>6.4.6：单张网卡的抓包状态。</summary>
+public sealed class TrafficAdapterStatusDto
+{
+    public string DeviceName { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>running / failed / removed / opening / retrying / stopped。</summary>
+    public string State { get; set; } = string.Empty;
+
+    public string? LastError { get; set; }
+
+    public long Received { get; set; }
+
+    public long Dropped { get; set; }
+
+    public long InterfaceDropped { get; set; }
+
+    public double DropPercent { get; set; }
 }
 
 /// <summary>4.1：最近 5 分钟的全局速率序列（每秒一个点，旧的在前）。</summary>

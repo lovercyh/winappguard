@@ -1,6 +1,7 @@
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
+using WinAppGuard.Core.Diagnostics.NetworkDetection;
 using WinAppGuard.Localization;
 using WinAppGuard.Models;
 
@@ -25,6 +26,9 @@ public sealed partial class MainForm
     private CheckBox _trafficAutoRefreshCheckBox = null!;
     private TrafficChart _trafficChart = null!;
     private DataGridViewBuffered _trafficGrid = null!;
+    private ComboBox _trafficAdapterCombo = null!;
+    private bool _trafficUpdatingAdapterCombo;
+    private bool _trafficAdapterSynced;
 
     private List<TrafficDto> _trafficRecords = new();
     private TrafficSeriesDto? _trafficSeries;
@@ -116,6 +120,21 @@ public sealed partial class MainForm
         };
         _trafficAutoRefreshCheckBox.CheckedChanged += OnTrafficAutoRefreshChanged;
 
+        _trafficAdapterCombo = new ComboBox
+        {
+            Width = 190,
+            DropDownWidth = 320,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Margin = new Padding(12, 2, 0, 0),
+        };
+        _trafficAdapterCombo.SelectedIndexChanged += OnTrafficAdapterChanged;
+        _toolTip.SetToolTip(
+            _trafficAdapterCombo,
+            "全部活动网卡：统计所有活动网卡（当前行为）。\n" +
+            "自动（默认路由）：只统计当前默认上网网卡，背景噪声和丢包更少。\n" +
+            "手动：只统计选中的网卡；本次运行有效。");
+        PopulateTrafficAdapterChoices();
+
         var exportButton = new Button
         {
             Text = Localizer.T("导出…"),
@@ -137,7 +156,7 @@ public sealed partial class MainForm
         actions.Controls.AddRange(new Control[]
         {
             _trafficRefreshButton, _trafficPauseButton, _trafficClearButton,
-            exportButton, _trafficAutoRefreshCheckBox,
+            exportButton, _trafficAutoRefreshCheckBox, _trafficAdapterCombo,
         });
 
         _trafficSummaryLabel = new Label
@@ -190,8 +209,6 @@ public sealed partial class MainForm
         AddTrafficColumn("路径", nameof(TrafficRow.PathText), 160, TrafficSortColumn.Path);
         AddTrafficColumn("入站", nameof(TrafficRow.InText), 76, TrafficSortColumn.Download);
         AddTrafficColumn("出站", nameof(TrafficRow.OutText), 76, TrafficSortColumn.Upload);
-        AddTrafficColumn("下行", nameof(TrafficRow.InRateText), 76, TrafficSortColumn.DownRate);
-        AddTrafficColumn("上行", nameof(TrafficRow.OutRateText), 76, TrafficSortColumn.UpRate);
         AddTrafficColumn("总计", nameof(TrafficRow.TotalText), 78, TrafficSortColumn.Total);
         AddTrafficColumn("最后活动", nameof(TrafficRow.LastSeenText), 100, TrafficSortColumn.LastSeen);
         AddTrafficColumn("备注", nameof(TrafficRow.Note), 100, TrafficSortColumn.None, fill: true);
@@ -273,6 +290,29 @@ public sealed partial class MainForm
                 _trafficStartedUtc = result.Value.StartedUtc;
                 _trafficSeries = result.Value.Series;
                 _trafficStatus = result.Value.Status;
+
+                if (!_trafficAdapterSynced)
+                {
+                    _trafficAdapterSynced = true;
+
+                    if (_settings.TrafficCaptureDefaultRouteOnly)
+                    {
+                        var synced = await CallServiceAsync<TrafficView>(
+                            ServiceProtocol.Commands.ConfigureTraffic,
+                            new ServiceRequest
+                            {
+                                TrafficPaused = _trafficStatus?.Paused ?? false,
+                                TrafficDefaultRouteOnly = true,
+                                TrafficDeviceName = string.Empty,
+                            },
+                            Localizer.T("同步流量统计网卡"));
+
+                        if (synced is not null)
+                        {
+                            _trafficStatus = synced.Status ?? _trafficStatus;
+                        }
+                    }
+                }
 
                 _trafficChart.SetSeries(
                     _trafficSeries?.BytesIn ?? new List<long>(),
@@ -531,11 +571,6 @@ public sealed partial class MainForm
                 parts.Add(Localizer.F("{0} 包/秒", status.Pps));
             }
 
-            if (status.Dropped > 0)
-            {
-                parts.Add(Localizer.F("丢包 {0}，数据可能不完整", status.Dropped));
-            }
-
             if (status.Sampled)
             {
                 parts.Add(Localizer.T("采样估算"));
@@ -545,6 +580,25 @@ public sealed partial class MainForm
             {
                 parts.Add(status.LastError!);
             }
+
+            if (status.Degraded)
+            {
+                parts.Add(Localizer.F(
+                    "部分采集中断 {0}/{1}",
+                    status.FailedAdapterCount,
+                    status.AdapterCount));
+            }
+            else if (status.Collecting && status.AdapterCount > 0)
+            {
+                parts.Add(Localizer.F("网卡 {0} 张", status.AdapterCount));
+            }
+
+            if (status.Dropped > 0 || status.DropPercent > 0)
+            {
+                parts.Add(Localizer.F("丢包 {0:0.0}%（抓包侧）", status.DropPercent));
+            }
+
+            _toolTip.SetToolTip(_trafficSummaryLabel, BuildTrafficAdapterTooltip(status));
         }
 
         if (_trafficStartedUtc is { } startedUtc)
@@ -560,23 +614,46 @@ public sealed partial class MainForm
 
         var text = string.Join(" · ", parts);
 
-        if (_trafficGrid.CurrentRow?.DataBoundItem is TrafficRow selected)
-        {
-            text += " · " + Localizer.F(
-                "选中：{0} TCP 入 {1} / 出 {2} · UDP 入 {3} / 出 {4}",
-                selected.Name,
-                TcpConnectionItem.FormatTrafficBytes(selected.TcpBytesIn),
-                TcpConnectionItem.FormatTrafficBytes(selected.TcpBytesOut),
-                TcpConnectionItem.FormatTrafficBytes(selected.UdpBytesIn),
-                TcpConnectionItem.FormatTrafficBytes(selected.UdpBytesOut));
-        }
-
         if (!_trafficServiceAvailable && total > 0)
         {
             text += Localizer.T(" · 服务不可用，显示上次数据");
         }
 
         _trafficSummaryLabel.Text = text;
+    }
+
+    private static string BuildTrafficAdapterTooltip(TrafficStatusDto status)
+    {
+        if (status.Adapters is not { Count: > 0 } adapters)
+        {
+            return string.Empty;
+        }
+
+        var lines = new List<string>
+        {
+            Localizer.T("网卡状态（每 5 秒区间）"),
+        };
+
+        foreach (var adapter in adapters)
+        {
+            var state = adapter.State switch
+            {
+                "running" => Localizer.T("采集中"),
+                "failed" => Localizer.T("失败"),
+                "removed" => Localizer.T("已移除"),
+                "retrying" => Localizer.T("重试中"),
+                "opening" => Localizer.T("打开中"),
+                _ => adapter.State,
+            };
+
+            lines.Add(
+                $"{adapter.DisplayName}: {state}" +
+                (string.IsNullOrWhiteSpace(adapter.LastError) ? string.Empty : $"（{adapter.LastError}）") +
+                $"\n  收到 {adapter.Received:N0} 包 · 丢 {adapter.Dropped:N0}" +
+                $" / 网卡侧 {adapter.InterfaceDropped:N0} · {adapter.DropPercent:0.0}%");
+        }
+
+        return string.Join("\n", lines);
     }
 
     private static long SumTraffic(IEnumerable<TrafficDto> records, bool upload)
@@ -604,6 +681,7 @@ public sealed partial class MainForm
         _trafficClearButton.Enabled = !_trafficLoading
                                       && available
                                       && _trafficRecords.Count > 0;
+        _trafficAdapterCombo.Enabled = available && !_trafficLoading;
     }
 
     private void OnTrafficAutoRefreshChanged(object? sender, EventArgs e)
@@ -649,6 +727,82 @@ public sealed partial class MainForm
                 ex,
                 "Failed to change precise traffic state");
         }
+    }
+
+    private sealed record TrafficAdapterChoice(
+        string Label,
+        bool DefaultRouteOnly,
+        string? DeviceName)
+    {
+        public override string ToString() => Label;
+    }
+
+    private void PopulateTrafficAdapterChoices()
+    {
+        _trafficUpdatingAdapterCombo = true;
+
+        try
+        {
+            _trafficAdapterCombo.Items.Clear();
+            _trafficAdapterCombo.Items.Add(new TrafficAdapterChoice(
+                Localizer.T("全部活动网卡"), DefaultRouteOnly: false, DeviceName: null));
+            _trafficAdapterCombo.Items.Add(new TrafficAdapterChoice(
+                Localizer.T("自动（默认路由）"), DefaultRouteOnly: true, DeviceName: null));
+
+            try
+            {
+                foreach (var adapter in NetworkCaptureDevices.Enumerate()
+                             .Where(adapter => !adapter.IsLoopback && adapter.IsUp)
+                             .OrderBy(adapter => adapter.DisplayName))
+                {
+                    _trafficAdapterCombo.Items.Add(new TrafficAdapterChoice(
+                        adapter.DisplayName,
+                        DefaultRouteOnly: false,
+                        DeviceName: NetworkCaptureDevices.DevicePath(adapter.Id)));
+                }
+            }
+            catch (Exception)
+            {
+                // 枚举网卡失败时保留“全部 / 自动”两个选项。
+            }
+
+            _trafficAdapterCombo.SelectedIndex =
+                _settings.TrafficCaptureDefaultRouteOnly ? 1 : 0;
+        }
+        finally
+        {
+            _trafficUpdatingAdapterCombo = false;
+        }
+    }
+
+    private async void OnTrafficAdapterChanged(object? sender, EventArgs e)
+    {
+        if (_trafficUpdatingAdapterCombo
+            || _trafficAdapterCombo.SelectedItem is not TrafficAdapterChoice choice)
+        {
+            return;
+        }
+
+        _settings.TrafficCaptureDefaultRouteOnly = choice.DefaultRouteOnly;
+        _settings.Save();
+
+        var response = await CallServiceAsync<TrafficView>(
+            ServiceProtocol.Commands.ConfigureTraffic,
+            new ServiceRequest
+            {
+                TrafficPaused = _trafficStatus?.Paused ?? false,
+                TrafficDefaultRouteOnly = choice.DefaultRouteOnly,
+                TrafficDeviceName = choice.DeviceName ?? string.Empty,
+            },
+            Localizer.T("切换流量统计网卡"));
+
+        if (response is null)
+        {
+            PopulateTrafficAdapterChoices();
+            return;
+        }
+
+        await RefreshTrafficAsync();
     }
 
     private async void OnTrafficClearClick(object? sender, EventArgs e)

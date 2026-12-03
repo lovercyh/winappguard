@@ -51,6 +51,12 @@ public sealed class AppSettings
     public bool AuditDomainLookupEnabled { get; set; } = true;
 
     /// <summary>
+    /// 6.4.6：流量统计只抓默认路由网卡（true）或全部活动网卡（false）。
+    /// 默认 false，保持原有“全部网卡”行为；只存布尔值，符合 settings.json 的隐私约定。
+    /// </summary>
+    public bool TrafficCaptureDefaultRouteOnly { get; set; }
+
+    /// <summary>
     /// 6.3：是否在连接列表里检查文件信誉（本地 SHA256 哈希库）。
     /// 默认开启；只读文件、不联网。
     /// </summary>

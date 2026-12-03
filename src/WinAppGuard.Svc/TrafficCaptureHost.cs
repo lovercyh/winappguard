@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
@@ -40,6 +41,18 @@ internal static class TrafficCaptureHost
     private static long _pps;
     private static int _sampleFactor = 1;
     private static string? _lastError;
+    private static bool _defaultRouteOnly;
+    private static string? _manualDeviceName;
+    private static Channel<TrafficObservation>? _queue;
+    private static CancellationTokenSource? _queueCts;
+    private static Task? _queueTask;
+    private static long _queueDropped;
+
+    private readonly record struct TrafficObservation(
+        TrafficPacket Packet,
+        bool IsFragment,
+        TrafficDirection Direction,
+        int Bytes);
 
     internal static bool Collecting
     {
@@ -68,6 +81,7 @@ internal static class TrafficCaptureHost
         }
 
         Aggregator.Clear();
+        StartQueue();
         EnsureCapture();
 
         lock (Gate)
@@ -99,25 +113,146 @@ internal static class TrafficCaptureHost
 
         capture?.Stop();
         capture?.Dispose();
+        StopQueue();
         Aggregator.Clear();
 
         ServiceLog.Info("WAG-TRAFFIC-011", "Precise traffic collection stopped.");
     }
 
-    /// <summary>暂停 / 继续（本次服务运行有效，不落盘）。</summary>
-    internal static TrafficView Configure(ServiceRequest request)
+    private static void StartQueue()
     {
-        if (request.TrafficPaused is not { } paused)
+        lock (Gate)
         {
-            return new TrafficView
+            if (_queue is not null)
             {
-                Ok = false,
-                Error = "缺少暂停状态。",
-            };
+                return;
+            }
+
+            var channel = Channel.CreateBounded<TrafficObservation>(
+                new BoundedChannelOptions(65536)
+                {
+                    SingleReader = true,
+                    SingleWriter = false,
+                    FullMode = BoundedChannelFullMode.Wait,
+                });
+
+            var cts = new CancellationTokenSource();
+            _queue = channel;
+            _queueCts = cts;
+            Interlocked.Exchange(ref _queueDropped, 0);
+            _queueTask = Task.Run(() => ConsumeQueueAsync(channel.Reader, cts.Token));
         }
+    }
+
+    private static void StopQueue()
+    {
+        Channel<TrafficObservation>? queue;
+        CancellationTokenSource? cts;
+        Task? task;
 
         lock (Gate)
         {
+            queue = _queue;
+            cts = _queueCts;
+            task = _queueTask;
+            _queue = null;
+            _queueCts = null;
+            _queueTask = null;
+        }
+
+        try
+        {
+            queue?.Writer.TryComplete();
+            cts?.Cancel();
+            task?.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception)
+        {
+            // 队列停止失败不影响服务停止。
+        }
+        finally
+        {
+            cts?.Dispose();
+        }
+    }
+
+    private static async Task ConsumeQueueAsync(
+        ChannelReader<TrafficObservation> reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var observation in reader.ReadAllAsync(cancellationToken))
+            {
+                try
+                {
+                    if (observation.IsFragment)
+                    {
+                        Aggregator.ObserveUnattributed(
+                            observation.Direction, observation.Bytes, DateTime.UtcNow);
+                    }
+                    else
+                    {
+                        Aggregator.Observe(observation.Packet, DateTime.UtcNow);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ServiceLog.Warning(
+                        "WAG-TRAFFIC-016",
+                        "Traffic aggregation failed for one observation.",
+                        ex);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常停止。
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-TRAFFIC-016", "Traffic aggregation queue failed.", ex);
+        }
+    }
+
+    private static void EnqueueObservation(TrafficObservation observation)
+    {
+        var queue = Volatile.Read(ref _queue);
+
+        if (queue is null || !queue.Writer.TryWrite(observation))
+        {
+            Interlocked.Increment(ref _queueDropped);
+        }
+    }
+
+    /// <summary>暂停 / 继续、网卡选择（本次服务运行有效，不落盘）。</summary>
+    internal static TrafficView Configure(ServiceRequest request)
+    {
+        var paused = request.TrafficPaused ?? _paused;
+        var selectionChanged = false;
+
+        lock (Gate)
+        {
+            if (request.TrafficDefaultRouteOnly is { } defaultRouteOnly
+                && defaultRouteOnly != _defaultRouteOnly)
+            {
+                _defaultRouteOnly = defaultRouteOnly;
+                selectionChanged = true;
+            }
+
+            if (request.TrafficDeviceName is not null)
+            {
+                var deviceName = string.IsNullOrWhiteSpace(request.TrafficDeviceName)
+                    ? null
+                    : request.TrafficDeviceName.Trim();
+
+                if (!string.Equals(deviceName, _manualDeviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _manualDeviceName = deviceName;
+                    selectionChanged = true;
+                }
+            }
+
             _paused = paused;
 
             // 重试/恢复时清掉退避：装完 Npcap 或点「点击重试」后应当立刻再试一次。
@@ -127,7 +262,7 @@ internal static class TrafficCaptureHost
             }
         }
 
-        if (paused)
+        if (paused || selectionChanged)
         {
             NpcapTrafficCapture? capture;
 
@@ -140,7 +275,8 @@ internal static class TrafficCaptureHost
             capture?.Stop();
             capture?.Dispose();
         }
-        else
+
+        if (!paused)
         {
             EnsureCapture();
         }
@@ -185,15 +321,18 @@ internal static class TrafficCaptureHost
     {
         int affected;
         DateTime startedUtc;
+        NpcapTrafficCapture? capture;
 
         lock (Gate)
         {
             affected = Aggregator.Snapshot(sampled: false).Programs.Count;
             _startedUtc = DateTime.UtcNow;
             startedUtc = _startedUtc;
+            capture = _capture;
         }
 
         Aggregator.Clear();
+        capture?.ResetStatistics();
 
         ServiceLog.Operation(
             "WAG-TRAFFIC-013",
@@ -219,12 +358,39 @@ internal static class TrafficCaptureHost
     {
         lock (Gate)
         {
+            var health = _capture?.GetHealth();
+            var adapters = health?.Adapters
+                .Select(adapter => new TrafficAdapterStatusDto
+                {
+                    DeviceName = adapter.DeviceName,
+                    DisplayName = adapter.DisplayName,
+                    State = adapter.State.ToString().ToLowerInvariant(),
+                    LastError = adapter.LastError,
+                    Received = adapter.ReceivedDelta,
+                    Dropped = adapter.DroppedDelta,
+                    InterfaceDropped = adapter.InterfaceDroppedDelta,
+                    DropPercent = adapter.DropPercent,
+                })
+                .ToList();
+
+            var received = adapters?.Sum(adapter => adapter.Received) ?? 0;
+            var dropped = adapters?.Sum(adapter => adapter.Dropped + adapter.InterfaceDropped) ?? 0;
+            var total = received + dropped;
+
             return new TrafficStatusDto
             {
-                Collecting = _capture?.IsRunning == true,
+                Collecting = health?.AnyRunning == true && !_paused,
                 Paused = _paused,
                 Pps = _pps,
-                Dropped = _capture?.DroppedPackets ?? 0,
+                Dropped = dropped,
+                Received = received,
+                InterfaceDropped = adapters?.Sum(adapter => adapter.InterfaceDropped) ?? 0,
+                DropPercent = total > 0 ? dropped * 100.0 / total : 0,
+                Degraded = health is { AnyRunning: true, AllRunning: false }
+                           || health is { Failed: > 0, AnyRunning: true },
+                AdapterCount = health?.Total ?? 0,
+                FailedAdapterCount = health?.Failed ?? 0,
+                Adapters = adapters,
                 Sampled = _sampleFactor > 1,
                 NpcapVersion = NpcapLocator.GetVersion(),
                 LastError = _lastError,
@@ -242,6 +408,14 @@ internal static class TrafficCaptureHost
         try
         {
             EnsureCapture();
+
+            NpcapTrafficCapture? supervisor;
+            lock (Gate)
+            {
+                supervisor = _capture;
+            }
+
+            supervisor?.Maintain();
             UpdateSampling();
 
             // 暂停 / 未启动时不做后面这些（建端点表不便宜，别白跑）。
@@ -373,10 +547,13 @@ internal static class TrafficCaptureHost
 
         var capture = new NpcapTrafficCapture
         {
-            PacketObserved = packet => Aggregator.Observe(packet, DateTime.UtcNow),
-            FragmentObserved = (direction, bytes) =>
-                Aggregator.ObserveUnattributed(direction, bytes, DateTime.UtcNow),
+            PacketObserved = packet => EnqueueObservation(
+                new TrafficObservation(packet, IsFragment: false, default, 0)),
+            FragmentObserved = (direction, bytes) => EnqueueObservation(
+                new TrafficObservation(default, IsFragment: true, direction, bytes)),
             Log = message => ServiceLog.Info("WAG-TRAFFIC-017", message),
+            DefaultRouteOnly = _defaultRouteOnly,
+            ManualDeviceName = _manualDeviceName,
         };
 
         if (!capture.Start())

@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using WinAppGuard.Core.Diagnostics.AntiScan;
+using WinAppGuard.Core.Diagnostics.NetworkDetection;
 
 namespace WinAppGuard.Core.Diagnostics.Traffic;
 
@@ -23,22 +25,38 @@ public sealed class NpcapTrafficCapture : IDisposable
 
     private const int ReadTimeoutMs = 100;
     private const string BpfFilter = "tcp or udp";
+    private const int CaptureBufferBytes = 8 * 1024 * 1024;
 
     private readonly object _gate = new();
     private readonly List<CaptureHandle> _captures = new();
-    private readonly List<(CaptureHandle Capture, Thread Thread)> _threads = new();
-    private readonly Dictionary<ulong, long> _dedup = new();
-    private readonly HashSet<uint> _localV4 = new();
-    private readonly HashSet<(ulong High, ulong Low)> _localV6 = new();
+    private readonly ConcurrentDictionary<ulong, long> _dedup = new();
+    private HashSet<uint> _localV4 = new();
+    private HashSet<(ulong High, ulong Low)> _localV6 = new();
+    private long _dedupLastCleanupTicks;
 
     private IntPtr _library;
     private bool _running;
-    private DateTime _nextLocalRefreshUtc = DateTime.MinValue;
+    private long _nextLocalRefreshTicks;
+    private DateTime _nextDeviceRefreshUtc = DateTime.MinValue;
     private long _packets;
     private long _dropped;
     private int _sampleFactor = 1;
     private int _activeThreads;
     private string? _lastError;
+    private bool _defaultRouteOnly;
+    private string? _manualDeviceName;
+
+    public bool DefaultRouteOnly
+    {
+        get { lock (_gate) { return _defaultRouteOnly; } }
+        set { lock (_gate) { _defaultRouteOnly = value; } }
+    }
+
+    public string? ManualDeviceName
+    {
+        get { lock (_gate) { return _manualDeviceName; } }
+        set { lock (_gate) { _manualDeviceName = value; } }
+    }
 
     public Action<TrafficPacket>? PacketObserved { get; set; }
 
@@ -71,8 +89,8 @@ public sealed class NpcapTrafficCapture : IDisposable
     /// </summary>
     public int SampleFactor
     {
-        get { lock (_gate) { return _sampleFactor; } }
-        set { lock (_gate) { _sampleFactor = Math.Clamp(value, 1, 16); } }
+        get => Volatile.Read(ref _sampleFactor);
+        set => Volatile.Write(ref _sampleFactor, Math.Clamp(value, 1, 16));
     }
 
     public string? LastError
@@ -97,8 +115,8 @@ public sealed class NpcapTrafficCapture : IDisposable
 
             _lastError = null;
             _captures.Clear();
-            _threads.Clear();
             _dedup.Clear();
+            Volatile.Write(ref _activeThreads, 0);
 
             var wpcapPath = NpcapLocator.FindWpcapPath();
 
@@ -121,56 +139,42 @@ public sealed class NpcapTrafficCapture : IDisposable
                     return false;
                 }
 
+                var target = ResolveTargetDevice(devices);
+
+                if (target is not null
+                    && !devices.Any(device => string.Equals(
+                        device.Name, target, StringComparison.OrdinalIgnoreCase)))
+                {
+                    // 手动/自动目标当前不在线：退回全部活动网卡，至少不要整页空白。
+                    Log?.Invoke($"流量统计目标网卡不在线，回退到全部活动网卡：{target}");
+                    target = null;
+                }
+
                 var opened = 0;
+
+                RefreshLocalAddressesLocked();
+                _running = true;
 
                 foreach (var device in devices)
                 {
-                    if (device.IsLoopback || !device.IsUp)
+                    if (!ShouldCapture(device, target))
                     {
                         continue;
                     }
 
-                    var handle = api.OpenLive(device.Name, out var openError);
-
-                    if (handle == IntPtr.Zero)
+                    if (TryOpenLocked(api, device, out var capture))
                     {
-                        Log?.Invoke($"Npcap 打开网卡失败：{device.Name}（{openError}）");
-                        continue;
+                        StartCaptureThread(capture);
+                        opened++;
                     }
-
-                    if (!api.SetFilter(handle, out var filterError))
-                    {
-                        Log?.Invoke($"Npcap 设置流量过滤器失败：{device.Name}（{filterError}）");
-                        api.Close(handle);
-                        continue;
-                    }
-
-                    var linkType = api.DataLink(handle);
-                    _captures.Add(new CaptureHandle(device.Name, handle, linkType, api));
-                    opened++;
                 }
 
                 if (opened == 0)
                 {
                     _lastError = "Npcap 没有成功打开任何活动网卡。";
+                    _running = false;
                     CleanupLocked();
                     return false;
-                }
-
-                RefreshLocalAddressesLocked();
-                _running = true;
-                Volatile.Write(ref _activeThreads, opened);
-
-                foreach (var capture in _captures)
-                {
-                    var thread = new Thread(() => CaptureLoop(capture))
-                    {
-                        IsBackground = true,
-                        Name = "WinAppGuard-Traffic",
-                    };
-
-                    _threads.Add((capture, thread));
-                    thread.Start();
                 }
 
                 Log?.Invoke(
@@ -188,44 +192,161 @@ public sealed class NpcapTrafficCapture : IDisposable
         }
     }
 
+    /// <summary>
+    /// 6.4.6：按网卡维护抓包。由宿主每秒调用一次：
+    ///   - 网卡失败后单独重开（指数退避），不影响其它网卡
+    ///   - 新出现/重新插回的网卡自动加入
+    ///   - 已消失的网卡标记 Removed 并关闭
+    /// </summary>
+    public void Maintain()
+    {
+        if (!_running)
+        {
+            return;
+        }
+
+        if (DateTime.UtcNow < _nextDeviceRefreshUtc)
+        {
+            return;
+        }
+
+        _nextDeviceRefreshUtc = DateTime.UtcNow.AddSeconds(5);
+
+        List<PcapDevice> devices;
+        NpcapApi api;
+
+        lock (_gate)
+        {
+            if (!_running || _library == IntPtr.Zero)
+            {
+                return;
+            }
+
+            api = new NpcapApi(_library);
+
+            try
+            {
+                devices = api.FindDevices(out _);
+            }
+            catch (Exception ex)
+            {
+                _lastError = ex.Message;
+                Log?.Invoke($"Npcap 枚举网卡失败：{ex.Message}");
+                return;
+            }
+        }
+
+        var target = ResolveTargetDevice(devices);
+        var targetPresent = target is null
+                            || devices.Any(device => string.Equals(
+                                device.Name, target, StringComparison.OrdinalIgnoreCase));
+
+        if (target is not null && !targetPresent)
+        {
+            Log?.Invoke($"流量统计目标网卡不在线，保留现有网卡：{target}");
+            target = null;
+        }
+
+        lock (_gate)
+        {
+            if (!_running)
+            {
+                return;
+            }
+
+            var deviceNames = new HashSet<string>(
+                devices.Select(device => device.Name), StringComparer.OrdinalIgnoreCase);
+
+            // 1) 移除已经不在设备列表里的网卡。
+            foreach (var capture in _captures.ToList())
+            {
+                if (!deviceNames.Contains(capture.DeviceName)
+                    || !ShouldCapture(
+                        devices.First(device => string.Equals(
+                            device.Name, capture.DeviceName, StringComparison.OrdinalIgnoreCase)),
+                        target))
+                {
+                    MarkRemovedLocked(capture);
+                }
+            }
+
+            // 2) 重新打开失败/被移除的网卡，并加入新网卡。
+            foreach (var device in devices)
+            {
+                if (!ShouldCapture(device, target))
+                {
+                    continue;
+                }
+
+                var existing = _captures.FirstOrDefault(capture =>
+                    string.Equals(capture.DeviceName, device.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (existing is { State: TrafficAdapterState.Running })
+                {
+                    continue;
+                }
+
+                if (existing is not null)
+                {
+                    if (DateTime.UtcNow < existing.NextRetryUtc)
+                    {
+                        continue;
+                    }
+
+                    CloseCaptureLocked(existing);
+                }
+
+                if (TryOpenLocked(api, device, out var opened))
+                {
+                    StartCaptureThread(opened);
+                }
+            }
+        }
+    }
+
     public void Stop()
     {
-        List<(CaptureHandle Capture, Thread Thread)> threads;
+        List<CaptureHandle> captures;
 
         lock (_gate)
         {
             _running = false;
-            threads = _threads.ToList();
+            captures = _captures.ToList();
         }
 
-        foreach (var pair in threads)
+        foreach (var capture in captures)
         {
-            pair.Capture.Api.BreakLoop(pair.Capture.Handle);
+            if (capture.Thread is not null)
+            {
+                capture.Api.BreakLoop(capture.Handle);
+            }
         }
 
         var stillRunning = new HashSet<IntPtr>();
 
-        foreach (var pair in threads)
+        foreach (var capture in captures)
         {
-            if (!pair.Thread.Join(TimeSpan.FromSeconds(5)))
+            if (capture.Thread is not null
+                && !capture.Thread.Join(TimeSpan.FromSeconds(5)))
             {
-                stillRunning.Add(pair.Capture.Handle);
+                stillRunning.Add(capture.Handle);
             }
         }
 
         lock (_gate)
         {
-            foreach (var pair in threads)
+            foreach (var capture in captures)
             {
-                if (stillRunning.Contains(pair.Capture.Handle))
+                if (stillRunning.Contains(capture.Handle))
                 {
-                    Log?.Invoke($"精确流量采集线程未退出，保留句柄不关闭：{pair.Capture.DeviceName}");
+                    Log?.Invoke($"精确流量采集线程未退出，保留句柄不关闭：{capture.DeviceName}");
                     continue;
                 }
 
                 try
                 {
-                    pair.Capture.Api.Close(pair.Capture.Handle);
+                    capture.State = TrafficAdapterState.Stopped;
+                    capture.Api.Close(capture.Handle);
                 }
                 catch (Exception)
                 {
@@ -234,7 +355,6 @@ public sealed class NpcapTrafficCapture : IDisposable
             }
 
             _captures.Clear();
-            _threads.Clear();
 
             if (stillRunning.Count == 0)
             {
@@ -247,7 +367,7 @@ public sealed class NpcapTrafficCapture : IDisposable
 
     public void Dispose() => Stop();
 
-    /// <summary>宿主每秒调用：读取 pcap 丢包统计（0 = 数据完整）。</summary>
+    /// <summary>宿主每 5 秒调用：按网卡计算区间丢包，而不是累计值。</summary>
     public void RefreshStatistics()
     {
         lock (_gate)
@@ -256,13 +376,90 @@ public sealed class NpcapTrafficCapture : IDisposable
 
             foreach (var capture in _captures)
             {
-                if (capture.Api.TryGetStats(capture.Handle, out var stats))
+                if (capture.State is TrafficAdapterState.Removed or TrafficAdapterState.Stopped)
                 {
-                    dropped += stats.Dropped + stats.InterfaceDropped;
+                    continue;
                 }
+
+                if (!capture.Api.TryGetStats(capture.Handle, out var stats))
+                {
+                    continue;
+                }
+
+                var receivedDelta = Delta((long)stats.Received, capture.LastReceived);
+                var droppedDelta = Delta((long)stats.Dropped, capture.LastDropped);
+                var interfaceDelta = Delta((long)stats.InterfaceDropped, capture.LastInterfaceDropped);
+
+                capture.LastReceived = stats.Received;
+                capture.LastDropped = stats.Dropped;
+                capture.LastInterfaceDropped = stats.InterfaceDropped;
+                capture.DeltaReceived = receivedDelta;
+                capture.DeltaDropped = droppedDelta;
+                capture.DeltaInterfaceDropped = interfaceDelta;
+
+                var totalDelta = receivedDelta + droppedDelta + interfaceDelta;
+                capture.DropPercent = totalDelta > 0
+                    ? (droppedDelta + interfaceDelta) * 100.0 / totalDelta
+                    : 0;
+
+                dropped += droppedDelta + interfaceDelta;
             }
 
             _dropped = dropped;
+        }
+    }
+
+    /// <summary>「清空」时把丢包基线移到当前值；不重启抓包。</summary>
+    public void ResetStatistics()
+    {
+        lock (_gate)
+        {
+            foreach (var capture in _captures)
+            {
+                if (capture.Api.TryGetStats(capture.Handle, out var stats))
+                {
+                    capture.LastReceived = stats.Received;
+                    capture.LastDropped = stats.Dropped;
+                    capture.LastInterfaceDropped = stats.InterfaceDropped;
+                }
+
+                capture.DeltaReceived = 0;
+                capture.DeltaDropped = 0;
+                capture.DeltaInterfaceDropped = 0;
+                capture.DropPercent = 0;
+            }
+
+            _dropped = 0;
+        }
+    }
+
+    public TrafficCaptureHealth GetHealth()
+    {
+        lock (_gate)
+        {
+            var adapters = _captures
+                .Select(capture => new TrafficAdapterHealth(
+                    capture.DeviceName,
+                    capture.DisplayName,
+                    capture.State,
+                    capture.LastError,
+                    capture.DeltaReceived,
+                    capture.DeltaDropped,
+                    capture.DeltaInterfaceDropped,
+                    capture.DropPercent))
+                .ToList();
+
+            var running = adapters.Count(adapter => adapter.Running);
+            var failed = adapters.Count(adapter =>
+                adapter.State is TrafficAdapterState.Failed
+                    or TrafficAdapterState.Removed);
+
+            return new TrafficCaptureHealth(
+                running > 0,
+                adapters.Count > 0 && running == adapters.Count,
+                adapters.Count,
+                failed,
+                adapters);
         }
     }
 
@@ -303,6 +500,139 @@ public sealed class NpcapTrafficCapture : IDisposable
         _running = false;
     }
 
+    private string? ResolveTargetDevice(IReadOnlyList<PcapDevice> devices)
+    {
+        if (!string.IsNullOrWhiteSpace(_manualDeviceName))
+        {
+            return _manualDeviceName;
+        }
+
+        if (!_defaultRouteOnly)
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolution = NetworkCaptureDevices.Resolve(
+                null,
+                NetworkCaptureDevices.Enumerate());
+
+            return resolution.DevicePath;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static bool ShouldCapture(PcapDevice device, string? target)
+        => !device.IsLoopback
+           && device.IsUp
+           && (target is null
+               || string.Equals(device.Name, target, StringComparison.OrdinalIgnoreCase));
+
+    private bool TryOpenLocked(NpcapApi api, PcapDevice device, out CaptureHandle capture)
+    {
+        capture = null!;
+
+        var handle = api.OpenLive(device.Name, out var openError);
+
+        if (handle == IntPtr.Zero)
+        {
+            Log?.Invoke($"Npcap 打开网卡失败：{device.Name}（{openError}）");
+            return false;
+        }
+
+        if (!api.SetFilter(handle, out var filterError))
+        {
+            Log?.Invoke($"Npcap 设置流量过滤器失败：{device.Name}（{filterError}）");
+            api.Close(handle);
+            return false;
+        }
+
+        var linkType = api.DataLink(handle);
+        capture = new CaptureHandle(device.Name, device.Description, handle, linkType, api);
+        _captures.Add(capture);
+        return true;
+    }
+
+    private void StartCaptureThread(CaptureHandle capture)
+    {
+        capture.State = TrafficAdapterState.Running;
+        capture.LastError = null;
+        capture.NextRetryUtc = DateTime.MinValue;
+        capture.FailedAttempts = 0;
+
+        var thread = new Thread(() => CaptureLoop(capture))
+        {
+            IsBackground = true,
+            Name = "WinAppGuard-Traffic",
+        };
+
+        capture.Thread = thread;
+        thread.Start();
+        Interlocked.Increment(ref _activeThreads);
+    }
+
+    private void CloseCaptureLocked(CaptureHandle capture)
+    {
+        try
+        {
+            capture.Api.Close(capture.Handle);
+        }
+        catch (Exception)
+        {
+            // 关闭失败不影响重试。
+        }
+
+        capture.State = TrafficAdapterState.Stopped;
+        _captures.Remove(capture);
+    }
+
+    private void MarkRemovedLocked(CaptureHandle capture)
+    {
+        if (capture.State is TrafficAdapterState.Removed or TrafficAdapterState.Stopped)
+        {
+            return;
+        }
+
+        capture.State = TrafficAdapterState.Removed;
+        capture.LastError = "网卡已移除";
+        capture.NextRetryUtc = DateTime.UtcNow.AddSeconds(2);
+
+        try
+        {
+            capture.Api.BreakLoop(capture.Handle);
+        }
+        catch (Exception)
+        {
+            // 线程会自行退出。
+        }
+
+        Log?.Invoke($"流量采集网卡已移除：{capture.DisplayName}");
+    }
+
+    private void MarkFailed(CaptureHandle capture, string? error)
+    {
+        lock (_gate)
+        {
+            capture.State = TrafficAdapterState.Failed;
+            capture.LastError = string.IsNullOrWhiteSpace(error)
+                ? "Npcap 采集失败。"
+                : error;
+            capture.FailedAttempts++;
+
+            var seconds = Math.Min(30, Math.Pow(2, Math.Min(5, capture.FailedAttempts)));
+            capture.NextRetryUtc = DateTime.UtcNow.AddSeconds(seconds);
+        }
+
+        Log?.Invoke($"Npcap 流量采集失败：{capture.DisplayName}（{capture.LastError}）");
+    }
+
+    private static long Delta(long current, long previous)
+        => current >= previous ? current - previous : 0;
+
     private void CaptureLoop(CaptureHandle capture)
     {
         var buffer = new byte[SnapLength];
@@ -310,16 +640,8 @@ public sealed class NpcapTrafficCapture : IDisposable
 
         try
         {
-            while (true)
+            while (Volatile.Read(ref _running))
             {
-                lock (_gate)
-                {
-                    if (!_running)
-                    {
-                        break;
-                    }
-                }
-
                 MaybeRefreshLocalAddresses();
 
                 var rc = capture.Api.NextPacket(capture.Handle, out var header, out var data);
@@ -332,15 +654,7 @@ public sealed class NpcapTrafficCapture : IDisposable
                 if (rc < 0)
                 {
                     var error = capture.Api.GetError(capture.Handle);
-
-                    lock (_gate)
-                    {
-                        _lastError = string.IsNullOrWhiteSpace(error)
-                            ? "Npcap 采集失败。"
-                            : error;
-                    }
-
-                    Log?.Invoke($"Npcap 流量采集失败：{capture.DeviceName}（{error}）");
+                    MarkFailed(capture, error);
                     break;
                 }
 
@@ -401,58 +715,59 @@ public sealed class NpcapTrafficCapture : IDisposable
 
     private bool IsDuplicate(ulong hash, DateTime now, TimeSpan window)
     {
-        lock (_gate)
+        var ticks = now.Ticks;
+
+        if (_dedup.TryGetValue(hash, out var seen)
+            && now - new DateTime(seen, DateTimeKind.Utc) < window)
         {
-            if (_dedup.TryGetValue(hash, out var ticks))
-            {
-                var seen = new DateTime(ticks, DateTimeKind.Utc);
-
-                if (now - seen < window)
-                {
-                    return true;
-                }
-            }
-
-            _dedup[hash] = now.Ticks;
-
-            if (_dedup.Count > 8192)
-            {
-                var cutoff = now - window;
-
-                foreach (var pair in _dedup
-                             .Where(pair => new DateTime(pair.Value, DateTimeKind.Utc) < cutoff)
-                             .Select(pair => pair.Key)
-                             .ToList())
-                {
-                    _dedup.Remove(pair);
-                }
-            }
-
-            return false;
+            return true;
         }
+
+        _dedup[hash] = ticks;
+
+        if (_dedup.Count > 8192
+            && ticks - Volatile.Read(ref _dedupLastCleanupTicks) > TimeSpan.TicksPerSecond)
+        {
+            Volatile.Write(ref _dedupLastCleanupTicks, ticks);
+            var cutoff = now - window;
+
+            foreach (var pair in _dedup)
+            {
+                if (new DateTime(pair.Value, DateTimeKind.Utc) < cutoff)
+                {
+                    _dedup.TryRemove(pair.Key, out _);
+                }
+            }
+        }
+
+        return false;
     }
 
     private void MaybeRefreshLocalAddresses()
     {
-        lock (_gate)
+        var nowTicks = DateTime.UtcNow.Ticks;
+
+        if (nowTicks < Volatile.Read(ref _nextLocalRefreshTicks))
         {
-            if (DateTime.UtcNow < _nextLocalRefreshUtc)
-            {
-                return;
-            }
+            return;
         }
 
         lock (_gate)
         {
+            if (nowTicks < _nextLocalRefreshTicks)
+            {
+                return;
+            }
+
             RefreshLocalAddressesLocked();
-            _nextLocalRefreshUtc = DateTime.UtcNow.AddSeconds(30);
+            Volatile.Write(ref _nextLocalRefreshTicks, DateTime.UtcNow.AddSeconds(30).Ticks);
         }
     }
 
     private void RefreshLocalAddressesLocked()
     {
-        _localV4.Clear();
-        _localV6.Clear();
+        var localV4 = new HashSet<uint>();
+        var localV6 = new HashSet<(ulong High, ulong Low)>();
 
         try
         {
@@ -470,12 +785,12 @@ public sealed class NpcapTrafficCapture : IDisposable
 
                     if (ip.AddressFamily == AddressFamily.InterNetwork)
                     {
-                        _localV4.Add(BinaryPrimitives.ReadUInt32LittleEndian(ip.GetAddressBytes()));
+                        localV4.Add(BinaryPrimitives.ReadUInt32LittleEndian(ip.GetAddressBytes()));
                     }
                     else if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !ip.IsIPv6LinkLocal)
                     {
                         var bytes = ip.GetAddressBytes();
-                        _localV6.Add((
+                        localV6.Add((
                             BinaryPrimitives.ReadUInt64LittleEndian(bytes),
                             BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8))));
                     }
@@ -486,6 +801,10 @@ public sealed class NpcapTrafficCapture : IDisposable
         {
             // 枚举失败时退化为「按目的地址无法判断」，不影响采集继续。
         }
+
+        // 解析线程只读快照；这里整体替换引用，不加锁读取也不会看到半清空集合。
+        _localV4 = localV4;
+        _localV6 = localV6;
     }
 
     private bool IsLocalV4(ReadOnlySpan<byte> address)
@@ -818,9 +1137,15 @@ public sealed class NpcapTrafficCapture : IDisposable
 
     private sealed class CaptureHandle
     {
-        public CaptureHandle(string deviceName, IntPtr handle, int linkType, NpcapApi api)
+        public CaptureHandle(
+            string deviceName,
+            string description,
+            IntPtr handle,
+            int linkType,
+            NpcapApi api)
         {
             DeviceName = deviceName;
+            DisplayName = string.IsNullOrWhiteSpace(description) ? deviceName : description;
             Handle = handle;
             LinkType = linkType;
             Api = api;
@@ -828,14 +1153,44 @@ public sealed class NpcapTrafficCapture : IDisposable
 
         public string DeviceName { get; }
 
+        public string DisplayName { get; }
+
         public IntPtr Handle { get; }
 
         public int LinkType { get; }
 
         public NpcapApi Api { get; }
+
+        public Thread? Thread { get; set; }
+
+        public TrafficAdapterState State { get; set; } = TrafficAdapterState.Opening;
+
+        public string? LastError { get; set; }
+
+        public DateTime NextRetryUtc { get; set; }
+
+        public int FailedAttempts { get; set; }
+
+        public long LastReceived { get; set; }
+
+        public long LastDropped { get; set; }
+
+        public long LastInterfaceDropped { get; set; }
+
+        public long DeltaReceived { get; set; }
+
+        public long DeltaDropped { get; set; }
+
+        public long DeltaInterfaceDropped { get; set; }
+
+        public double DropPercent { get; set; }
     }
 
-    private readonly record struct PcapDevice(string Name, bool IsLoopback, bool IsUp);
+    private readonly record struct PcapDevice(
+        string Name,
+        string Description,
+        bool IsLoopback,
+        bool IsUp);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PcapIf
@@ -896,6 +1251,17 @@ public sealed class NpcapTrafficCapture : IDisposable
             byte[] errbuf);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate IntPtr CreateDelegate(
+            [MarshalAs(UnmanagedType.LPStr)] string device,
+            byte[] errbuf);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int SetIntDelegate(IntPtr handle, int value);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ActivateDelegate(IntPtr handle);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CompileDelegate(
             IntPtr handle,
             out BpfProgram program,
@@ -930,6 +1296,12 @@ public sealed class NpcapTrafficCapture : IDisposable
         private readonly FindAllDevsDelegate _findAllDevs;
         private readonly FreeAllDevsDelegate _freeAllDevs;
         private readonly OpenLiveDelegate _openLive;
+        private readonly CreateDelegate? _create;
+        private readonly SetIntDelegate? _setSnapLength;
+        private readonly SetIntDelegate? _setPromiscuous;
+        private readonly SetIntDelegate? _setTimeout;
+        private readonly SetIntDelegate? _setBufferSize;
+        private readonly ActivateDelegate? _activate;
         private readonly CompileDelegate _compile;
         private readonly SetFilterDelegate _setFilter;
         private readonly FreeCodeDelegate _freeCode;
@@ -945,6 +1317,12 @@ public sealed class NpcapTrafficCapture : IDisposable
             _findAllDevs = Load<FindAllDevsDelegate>(library, "pcap_findalldevs");
             _freeAllDevs = Load<FreeAllDevsDelegate>(library, "pcap_freealldevs");
             _openLive = Load<OpenLiveDelegate>(library, "pcap_open_live");
+            _create = TryLoad<CreateDelegate>(library, "pcap_create");
+            _setSnapLength = TryLoad<SetIntDelegate>(library, "pcap_set_snaplen");
+            _setPromiscuous = TryLoad<SetIntDelegate>(library, "pcap_set_promisc");
+            _setTimeout = TryLoad<SetIntDelegate>(library, "pcap_set_timeout");
+            _setBufferSize = TryLoad<SetIntDelegate>(library, "pcap_set_buffer_size");
+            _activate = TryLoad<ActivateDelegate>(library, "pcap_activate");
             _compile = Load<CompileDelegate>(library, "pcap_compile");
             _setFilter = Load<SetFilterDelegate>(library, "pcap_setfilter");
             _freeCode = Load<FreeCodeDelegate>(library, "pcap_freecode");
@@ -984,11 +1362,15 @@ public sealed class NpcapTrafficCapture : IDisposable
                 {
                     var item = Marshal.PtrToStructure<PcapIf>(current);
                     var name = Marshal.PtrToStringAnsi(item.Name);
+                    var description = item.Description == IntPtr.Zero
+                        ? name
+                        : Marshal.PtrToStringAnsi(item.Description) ?? name;
 
                     if (!string.IsNullOrEmpty(name))
                     {
                         devices.Add(new PcapDevice(
                             name,
+                            description ?? name,
                             (item.Flags & PcapIfLoopback) != 0,
                             (item.Flags & (PcapIfUp | PcapIfRunning)) != 0 || item.Flags == 0));
                     }
@@ -1007,9 +1389,40 @@ public sealed class NpcapTrafficCapture : IDisposable
         internal IntPtr OpenLive(string device, out string? error)
         {
             var errbuf = new byte[512];
-            var handle = _openLive(device, SnapLength, 0, ReadTimeoutMs, errbuf);
-            error = handle == IntPtr.Zero ? ReadErr(errbuf) : null;
-            return handle;
+
+            // 6.4.6：优先用 pcap_create + 显式缓冲区，减少高带宽下载时的抓包丢包。
+            // 老版本 Npcap / 某些驱动不支持时回退到 pcap_open_live。
+            if (_create is not null
+                && _setSnapLength is not null
+                && _setPromiscuous is not null
+                && _setTimeout is not null
+                && _setBufferSize is not null
+                && _activate is not null)
+            {
+                var handle = _create(device, errbuf);
+
+                if (handle != IntPtr.Zero)
+                {
+                    _setSnapLength(handle, SnapLength);
+                    _setPromiscuous(handle, 0);
+                    _setTimeout(handle, ReadTimeoutMs);
+                    _setBufferSize(handle, CaptureBufferBytes);
+
+                    var rc = _activate(handle);
+
+                    if (rc >= 0)
+                    {
+                        error = null;
+                        return handle;
+                    }
+
+                    _close(handle);
+                }
+            }
+
+            var fallback = _openLive(device, SnapLength, 0, ReadTimeoutMs, errbuf);
+            error = fallback == IntPtr.Zero ? ReadErr(errbuf) : null;
+            return fallback;
         }
 
         internal bool SetFilter(IntPtr handle, out string? error)
@@ -1082,6 +1495,19 @@ public sealed class NpcapTrafficCapture : IDisposable
 
         private static T Load<T>(IntPtr library, string name) where T : Delegate
             => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name));
+
+        private static T? TryLoad<T>(IntPtr library, string name) where T : Delegate
+        {
+            try
+            {
+                return Marshal.GetDelegateForFunctionPointer<T>(
+                    NativeLibrary.GetExport(library, name));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
 
         private static string ReadErr(byte[] buf)
         {

@@ -99,6 +99,12 @@ public sealed class AuditSettings : RequestPayload
 public sealed class TrafficConfig : RequestPayload
 {
     public bool? TrafficPaused { get; set; }
+
+    /// <summary>6.4.6：只抓默认路由网卡（true）或全部活动网卡（false）。</summary>
+    public bool? TrafficDefaultRouteOnly { get; set; }
+
+    /// <summary>6.4.6：手动指定的 Npcap 设备名。</summary>
+    public string? TrafficDeviceName { get; set; }
 }
 
 public sealed class IdsCommand : RequestPayload

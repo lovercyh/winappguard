@@ -10,7 +10,7 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.4.8**
+> **Current release: 6.4.9**
 >
 > - Audit, DNS and traffic totals now use local SQLite and remain readable offline when the service is stopped.
 > - Audit and DNS have independent retention settings: 1/3/7/30 days, or "up to 5000 rows".

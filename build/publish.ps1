@@ -36,10 +36,21 @@ if ([string]::IsNullOrWhiteSpace($env:ABUSE_CH_AUTH_KEY)) {
     Write-Host '==> abuse.ch Auth-Key: embedded at build time (value not printed)'
 }
 
-# The key is an MSBuild/assembly metadata input, not a source file.
-# Always rebuild Core: removing the key must also remove stale metadata.
-Remove-Item (Join-Path $root 'src\WinAppGuard.Core\obj\Release') -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $root 'src\WinAppGuard.Core\bin\Release') -Recurse -Force -ErrorAction SilentlyContinue
+# 发布前清掉所有 Release 中间产物：
+#   - Core 的 abuse.ch key 是 MSBuild/程序集元数据输入，删掉才能去掉旧 key；
+#   - 清掉 obj 也能强制重新生成 AssemblyInformationalVersion，
+#     否则增量构建会复用上一次的 SourceRevisionId，界面右下角会显示旧提交号。
+foreach ($projectName in @(
+    'WinAppGuard',
+    'WinAppGuard.Contracts',
+    'WinAppGuard.Core',
+    'WinAppGuard.Wfp',
+    'WinAppGuard.Svc',
+    'WinAppGuard.Setup'
+)) {
+    Remove-Item (Join-Path $root "src\$projectName\obj\Release") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $root "src\$projectName\bin\Release") -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host '==> 清理旧的输出目录'
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }

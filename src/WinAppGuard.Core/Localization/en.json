@@ -822,6 +822,7 @@
     "{0} 包/秒": "{0} packets/s",
     "丢包 {0}，数据可能不完整": "{0} packets dropped; data may be incomplete",
     "采样估算": "sampled (estimated)",
+    "（估算）": " (estimated)",
     "统计自 {0}": "since {0}",
     "合计 入站 {0} / 出站 {1}": "total in {0} / out {1}",
     "全部活动网卡": "All active adapters",

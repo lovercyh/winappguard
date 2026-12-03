@@ -26,6 +26,7 @@ public sealed partial class MainForm
     private CheckBox _trafficAutoRefreshCheckBox = null!;
     private TrafficChart _trafficChart = null!;
     private DataGridViewBuffered _trafficGrid = null!;
+    private Label _trafficSpeedLabel = null!;
     private ComboBox _trafficAdapterCombo = null!;
     private bool _trafficUpdatingAdapterCombo;
     private bool _trafficAdapterSynced;
@@ -59,7 +60,7 @@ public sealed partial class MainForm
         var top = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 96,
+            Height = 124,
             Padding = new Padding(0, 4, 0, 0),
         };
 
@@ -168,11 +169,23 @@ public sealed partial class MainForm
             AutoEllipsis = true,
         };
 
+        _trafficSpeedLabel = new Label
+        {
+            Location = new Point(0, 92),
+            Width = 1000,
+            Height = 26,
+            Font = new Font(Font.FontFamily, 10.5F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0, 90, 160),
+            AutoEllipsis = true,
+            Text = Localizer.T("下行 0 B/s · 上行 0 B/s · 总计 0 B/s"),
+        };
+
         top.Resize += (_, _) =>
         {
             var width = Math.Max(200, top.ClientSize.Width - 8);
             notice.Width = width;
             _trafficSummaryLabel.Width = width;
+            _trafficSpeedLabel.Width = width;
         };
 
         top.Controls.AddRange(new Control[]
@@ -181,6 +194,7 @@ public sealed partial class MainForm
             _trafficSearchBox,
             actions,
             _trafficSummaryLabel,
+            _trafficSpeedLabel,
         });
 
         _trafficChart = new TrafficChart
@@ -620,6 +634,81 @@ public sealed partial class MainForm
         }
 
         _trafficSummaryLabel.Text = text;
+        UpdateTrafficSpeed();
+    }
+
+    private void UpdateTrafficSpeed()
+    {
+        if (!_trafficServiceAvailable)
+        {
+            _trafficSpeedLabel.Text = "—";
+            return;
+        }
+
+        if (_trafficStatus?.Paused == true)
+        {
+            _trafficSpeedLabel.Text = Localizer.T("已暂停");
+            return;
+        }
+
+        var down = AverageRate(_trafficSeries?.BytesIn);
+        var up = AverageRate(_trafficSeries?.BytesOut);
+        var total = down + up;
+
+        var text =
+            $"{Localizer.T("下行")} {FormatTrafficRate(down)} · " +
+            $"{Localizer.T("上行")} {FormatTrafficRate(up)} · " +
+            $"{Localizer.T("总计")} {FormatTrafficRate(total)}";
+
+        if (_trafficSeries?.Sampled == true)
+        {
+            text += Localizer.T("（估算）");
+        }
+
+        _trafficSpeedLabel.Text = text;
+    }
+
+    private static double AverageRate(List<long>? points)
+    {
+        if (points is not { Count: > 0 })
+        {
+            return 0;
+        }
+
+        var count = Math.Min(3, points.Count);
+        long sum = 0;
+
+        for (var i = points.Count - count; i < points.Count; i++)
+        {
+            sum += Math.Max(0, points[i]);
+        }
+
+        return (double)sum / count;
+    }
+
+    private static string FormatTrafficRate(double bytesPerSecond)
+    {
+        if (bytesPerSecond < 0)
+        {
+            bytesPerSecond = 0;
+        }
+
+        if (bytesPerSecond < 1024)
+        {
+            return $"{bytesPerSecond:0} B/s";
+        }
+
+        if (bytesPerSecond < 1024 * 1024)
+        {
+            return $"{bytesPerSecond / 1024:0.0} KB/s";
+        }
+
+        if (bytesPerSecond < 1024 * 1024 * 1024)
+        {
+            return $"{bytesPerSecond / (1024 * 1024):0.0} MB/s";
+        }
+
+        return $"{bytesPerSecond / (1024 * 1024 * 1024):0.00} GB/s";
     }
 
     private static string BuildTrafficAdapterTooltip(TrafficStatusDto status)
@@ -719,6 +808,7 @@ public sealed partial class MainForm
                 _trafficSeries?.BytesOut ?? new List<long>());
 
             RebuildTrafficView();
+            UpdateTrafficSummary(_trafficGrid.Rows.Count);
         }
         catch (Exception ex)
         {

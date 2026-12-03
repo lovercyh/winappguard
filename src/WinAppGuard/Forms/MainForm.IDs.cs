@@ -57,6 +57,7 @@ public sealed partial class MainForm
             Location = new Point(0, 0),
             Width = 1000,
             Height = 20,
+            Visible = false,
             ForeColor = Color.FromArgb(191, 87, 0),
             Text = "只告警、不自动拦截：可选中告警后手动拦截远端或程序。",
             AutoEllipsis = true,
@@ -174,6 +175,7 @@ public sealed partial class MainForm
             Location = new Point(0, 80),
             Width = 1000,
             Height = 26,
+            Visible = false,
             ForeColor = SystemColors.GrayText,
             Text = "可疑行为 = 周期性外联、端口/主机扫描、内网横向、DNS 异常；" +
                    "加密流量（DoH/HTTPS）只能看元数据。",
@@ -190,7 +192,6 @@ public sealed partial class MainForm
 
         top.Controls.AddRange(new Control[]
         {
-            notice,
             _idsSearchBox,
             _idsSeverityFilter,
             _idsRuleFilter,
@@ -202,7 +203,6 @@ public sealed partial class MainForm
             _idsClearButton,
             _idsBlockButton,
             _idsSummaryLabel,
-            hint,
         });
 
         _idsGrid = new DataGridViewBuffered

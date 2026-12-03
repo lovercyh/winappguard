@@ -132,6 +132,7 @@ public sealed partial class MainForm
             AutoSize = false,
             Dock = DockStyle.Top,
             Height = 38,
+            Visible = false,
             ForeColor = Color.FromArgb(191, 87, 0),
             Text = Localizer.T(
                 "只记录本模式开启后的程序路径和联网时间；开启前已联网的程序记为「启用时已在线」。" +
@@ -198,7 +199,6 @@ public sealed partial class MainForm
         // 状态栏 → 工具条 → 说明 → 模式行，最终从上到下是模式行、说明、工具条、状态栏。
         top.Controls.Add(_firstSeenStatusLabel);
         top.Controls.Add(toolbar);
-        top.Controls.Add(description);
         top.Controls.Add(defaultBlockRow);
         top.Controls.Add(modeRow);
 

@@ -15,9 +15,22 @@ public sealed class AuditSettings
 
     public bool DomainLookup { get; set; } = true;
 
-    public int RetentionDays { get; set; } = 7;
+    /// <summary>记录页的保留期（1/3/7/30 天，0 = 直到 5000 条上限）。</summary>
+    public int RetentionDays { get; set; } = DefaultRetentionDays;
 
-    public const int MinRetentionDays = 1;
+    /// <summary>
+    /// 6.4.8：DNS 页自己的保留期，和记录页互不影响。
+    /// 1/3/7/30 天，0 = 直到 5000 条上限。
+    /// </summary>
+    public int DnsRetentionDays { get; set; } = DefaultRetentionDays;
+
+    /// <summary>
+    /// 保留期选“直到 5000 条上限”时的值。
+    /// 0 表示不按天数删除，只在超过上限时删除最旧的记录。
+    /// </summary>
+    public const int KeepUntilLimit = 0;
+
+    public const int MinRetentionDays = 0;
     public const int MaxRetentionDays = 30;
     public const int DefaultRetentionDays = 7;
 
@@ -26,6 +39,7 @@ public sealed class AuditSettings
         Enabled = Enabled,
         DomainLookup = DomainLookup,
         RetentionDays = RetentionDays,
+        DnsRetentionDays = DnsRetentionDays,
     };
 
     /// <summary>把越界的保留期拉回合法范围。</summary>
@@ -34,6 +48,11 @@ public sealed class AuditSettings
         if (RetentionDays < MinRetentionDays || RetentionDays > MaxRetentionDays)
         {
             RetentionDays = DefaultRetentionDays;
+        }
+
+        if (DnsRetentionDays < MinRetentionDays || DnsRetentionDays > MaxRetentionDays)
+        {
+            DnsRetentionDays = DefaultRetentionDays;
         }
     }
 }

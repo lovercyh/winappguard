@@ -186,6 +186,54 @@ public sealed class TrafficAggregator
         }
     }
 
+    /// <summary>
+    /// 6.4.8：服务启动时把持久化的累计值装回内存。
+    /// 曲线不恢复（用户明确要求只保留总量和按程序累计表）。
+    /// </summary>
+    public void Import(IReadOnlyList<TrafficProgramSnapshot> programs)
+    {
+        lock (_gate)
+        {
+            _programs.Clear();
+            _pending.Clear();
+
+            foreach (var snapshot in programs)
+            {
+                if (string.IsNullOrEmpty(snapshot.Key))
+                {
+                    continue;
+                }
+
+                var totalIn = snapshot.TcpBytesIn + snapshot.UdpBytesIn + snapshot.OtherBytesIn;
+                var totalOut = snapshot.TcpBytesOut + snapshot.UdpBytesOut + snapshot.OtherBytesOut;
+
+                _programs[snapshot.Key] = new ProgramState
+                {
+                    Key = snapshot.Key,
+                    Path = snapshot.Path,
+                    Name = snapshot.Name,
+                    IsPathKnown = snapshot.IsPathKnown,
+                    Pid = snapshot.Pid,
+                    TcpIn = snapshot.TcpBytesIn,
+                    TcpOut = snapshot.TcpBytesOut,
+                    UdpIn = snapshot.UdpBytesIn,
+                    UdpOut = snapshot.UdpBytesOut,
+                    OtherIn = snapshot.OtherBytesIn,
+                    OtherOut = snapshot.OtherBytesOut,
+                    PacketsIn = snapshot.PacketsIn,
+                    PacketsOut = snapshot.PacketsOut,
+                    RateIn = 0,
+                    RateOut = 0,
+                    LastTotalIn = totalIn,
+                    LastTotalOut = totalOut,
+                    LastSeenUtc = snapshot.LastSeenUtc,
+                };
+            }
+
+            _lastTickUtc = DateTime.UtcNow;
+        }
+    }
+
     public TrafficSnapshot Snapshot(bool sampled)
     {
         lock (_gate)

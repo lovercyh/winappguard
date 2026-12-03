@@ -107,6 +107,7 @@ public sealed partial class MainForm
             Location = new Point(0, 42),
             Width = 320,
             Height = 20,
+            Visible = false,
             ForeColor = Color.FromArgb(191, 87, 0),
             Text = Localizer.T("只告警、不阻断：DNS 与正常上网共用链路，拦截会打断上网。"),
             AutoEllipsis = true,
@@ -130,7 +131,7 @@ public sealed partial class MainForm
 
         top.Controls.AddRange(new Control[]
         {
-            actions, notice, _dnsSecAutoRefreshCheckBox, _dnsSecStatusLabel,
+            actions, _dnsSecAutoRefreshCheckBox, _dnsSecStatusLabel,
         });
 
         _dnsSecServerGrid = CreateDnsSecurityGrid(

@@ -277,11 +277,22 @@ internal sealed class RuleHandlers
             settings.RetentionDays = days;
         }
 
+        if (request.DnsRetentionDays is { } dnsDays)
+        {
+            settings.DnsRetentionDays = dnsDays;
+        }
+
         var applied = AuditHost.Apply(settings);
+        var retentionText = applied.RetentionDays <= 0
+            ? $"latest {AppConstants.AuditDisplayLimit} rows"
+            : $"{applied.RetentionDays} days";
+        var dnsRetentionText = applied.DnsRetentionDays <= 0
+            ? $"latest {AppConstants.DnsHistoryLimit} rows"
+            : $"{applied.DnsRetentionDays} days";
 
         ServiceLog.Operation(
             "WAG-AUDIT-011",
-            $"Audit settings updated (enabled={applied.Enabled}, retention={applied.RetentionDays} days, domainLookup={applied.DomainLookup}).");
+            $"Settings updated (audit enabled={applied.Enabled}, record retention={retentionText}, dns retention={dnsRetentionText}, domainLookup={applied.DomainLookup}).");
 
         return new StatusView
         {

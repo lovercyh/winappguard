@@ -1,6 +1,7 @@
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
+using WinAppGuard.Core.Storage;
 using WinAppGuard.Localization;
 using WinAppGuard.Core.Audit;
 
@@ -15,9 +16,14 @@ namespace WinAppGuard.Forms;
 public sealed partial class MainForm
 {
     private const int AuditRefreshIntervalMs = 3000;
-    private const int AuditMaxDisplayedRows = 500;
+
+    /// <summary>6.4.8：默认一次显示最近的 5000 条（数据库里仍可保留更多）。</summary>
+    private const int AuditMaxDisplayedRows = AppConstants.AuditDisplayLimit;
 
     private readonly AuditStore _auditStore = new(ServicePaths.AuditDirectory);
+
+    /// <summary>6.4.8：只读打开历史数据库；服务停止时也能离线查看。</summary>
+    private readonly HistoryDatabase _history = new(readOnly: true);
 
     private TextBox _auditSearchBox = null!;
     private CheckBox _auditBlockedOnlyCheck = null!;
@@ -123,7 +129,8 @@ public sealed partial class MainForm
         };
         exportButton.Click += (_, _) => ExportAuditView();
 
-        // 记录保留期：1 / 3 / 7 / 30 天。放第一行最右侧，和"清理"相关的按钮在同一行。
+        // 记录保留期：1 / 3 / 7 / 30 天，或“直到 5000 条上限”。
+        // 放第一行最右侧，和"清理"相关的按钮在同一行。
         _auditRetentionLabel = new Label
         {
             Location = new Point(852, 10),
@@ -135,7 +142,7 @@ public sealed partial class MainForm
         _auditRetentionCombo = new ComboBox
         {
             Location = new Point(916, 8),
-            Width = 84,
+            Width = 132,
             DropDownStyle = ComboBoxStyle.DropDownList,
             Name = "_auditRetentionCombo",
         };
@@ -143,6 +150,7 @@ public sealed partial class MainForm
         {
             Localizer.T("1 天"), Localizer.T("3 天"),
             Localizer.T("7 天"), Localizer.T("30 天"),
+            Localizer.T("直到 5000 条上限"),
         });
         _auditRetentionCombo.SelectedIndex = 2;
         _auditRetentionCombo.SelectedIndexChanged += OnAuditRetentionChanged;
@@ -431,21 +439,27 @@ public sealed partial class MainForm
     }
 
     // ==================================================================
-    // 记录保留期（1 / 3 / 7 / 30 天）
+    // 记录保留期（1 / 3 / 7 / 30 天，或“直到 5000 条上限”）
     // ==================================================================
 
-    /// <summary>下拉框 → 天数。</summary>
-    private int SelectedAuditRetentionDays() => _auditRetentionCombo.SelectedIndex switch
+    /// <summary>下拉框索引 → 天数（0 = 直到 5000 条上限）。</summary>
+    private static int RetentionIndexToDays(int index) => index switch
     {
         0 => 1,
         1 => 3,
         3 => 30,
+        4 => WinAppGuard.Contracts.AuditSettings.KeepUntilLimit,
         _ => AppSettings.DefaultAuditRetentionDays,
     };
 
-    /// <summary>天数 → 下拉框索引（设置里是 7 天时就选「7 天」）。</summary>
+    /// <summary>下拉框 → 天数（0 = 直到 5000 条上限）。</summary>
+    private int SelectedAuditRetentionDays()
+        => RetentionIndexToDays(_auditRetentionCombo.SelectedIndex);
+
+    /// <summary>天数 → 下拉框索引（设置里是 7 天时就选「7 天」；0 选「直到 5000 条上限」）。</summary>
     private static int RetentionDaysToIndex(int days) => days switch
     {
+        WinAppGuard.Contracts.AuditSettings.KeepUntilLimit => 4,
         <= 1 => 0,
         <= 3 => 1,
         <= 7 => 2,
@@ -497,7 +511,16 @@ public sealed partial class MainForm
 
         _settings.AuditRetentionDays = days;
         _settings.Save();
-        LocalLog.Operation(LocalLog.Pick($"记录保留期：改为 {days} 天", $"Audit retention changed to {days} days."));
+
+        var retentionText = days <= 0
+            ? $"直到 {AppConstants.AuditDisplayLimit} 条上限"
+            : $"{days} 天";
+
+        LocalLog.Operation(LocalLog.Pick(
+            $"记录保留期：改为{retentionText}",
+            days <= 0
+                ? $"Audit retention changed to latest {AppConstants.AuditDisplayLimit} rows."
+                : $"Audit retention changed to {days} days."));
 
         if (response.Status is not null)
         {
@@ -613,11 +636,31 @@ public sealed partial class MainForm
         }
     }
 
+    private IReadOnlyList<AuditEvent> ReadAuditEvents(int max)
+    {
+        if (_history.Exists)
+        {
+            try
+            {
+                return _history.ReadAudit(max);
+            }
+            catch (Exception ex)
+            {
+                // 服务正好在写、或数据库还没建好：退回旧版 JSONL（迁移前/异常时）。
+                LocalLog.Warning(
+                    LocalLog.Pick("读取 SQLite 审计记录失败，尝试旧版文件", "Failed to read audit rows from SQLite; trying legacy files."),
+                    ex);
+            }
+        }
+
+        return _auditStore.ReadRecent(max);
+    }
+
     private void RefreshAudit()
     {
         try
         {
-            var events = _auditStore.ReadRecent(AuditMaxDisplayedRows);
+            var events = ReadAuditEvents(AuditMaxDisplayedRows);
             var idMap = TryGetFilterIdMap();
 
             var keyword = _auditSearchBox.Text.Trim();
@@ -771,25 +814,33 @@ public sealed partial class MainForm
         if (Localizer.IsEnglish)
         {
             var state = !_serviceAvailable
-                ? "service is not running; recording stopped"
+                ? "service is not running; showing saved records offline"
                 : _auditCollecting
                     ? "recording"
                     : _settings.AuditEnabled
                         ? "recording is not running (see logs)"
                         : "recording is off";
 
+            var retentionText = _settings.AuditRetentionDays <= 0
+                ? $"keeping latest {AppConstants.AuditDisplayLimit} rows"
+                : $"retention {_settings.AuditRetentionDays} days";
+
             _auditStatusLabel.Text =
                 $"Showing {_auditShownCount} entries ({_auditBlockedCount} blocked) · " +
                 $"{_auditDomainCount} of the latest {_auditTotalCount} have a domain · " +
-                $"retention {_settings.AuditRetentionDays} days · {state}";
+                $"{retentionText} · {state}";
         }
         else
         {
+            var retentionText = _settings.AuditRetentionDays <= 0
+                ? $"保留最近 {AppConstants.AuditDisplayLimit} 条"
+                : $"保留 {_settings.AuditRetentionDays} 天";
+
             _auditStatusLabel.Text =
                 $"显示 {_auditShownCount} 条（拦截 {_auditBlockedCount}）· 最近 {_auditTotalCount} 条里有 {_auditDomainCount} 条带域名" +
-                $" · 保留 {_settings.AuditRetentionDays} 天 · " +
+                $" · {retentionText} · " +
                 (!_serviceAvailable
-                    ? "服务未运行，记录已停止"
+                    ? "服务未运行，可离线查看"
                     : _auditCollecting
                         ? "记录中"
                         : _settings.AuditEnabled
@@ -880,7 +931,7 @@ public sealed partial class MainForm
             question: "确定要删除全部记录吗？",
             details: new[]
             {
-                new KeyValuePair<string, string>("将要做的", "删除本机上的全部记录文件"),
+                new KeyValuePair<string, string>("将要做的", "删除本机 SQLite 里的全部记录和旧版迁移备份"),
                 new KeyValuePair<string, string>("不可恢复", "删除后无法找回"),
             },
             warnings: new[]
@@ -908,20 +959,30 @@ public sealed partial class MainForm
             return;
         }
 
-        LocalLog.Operation(LocalLog.Pick($"记录：用户清空了记录，删除 {response.Affected} 个文件", $"Audit records cleared by user: {response.Affected} files deleted."));
+        LocalLog.Operation(LocalLog.Pick($"记录：用户清空了记录，删除 {response.Affected} 条/个", $"Audit records cleared by user: {response.Affected} rows/files deleted."));
 
         RefreshAudit();
 
-        var remaining = _auditStore.GetFiles().Count;
+        var remaining = 0;
+
+        try
+        {
+            remaining = _history.Exists ? _history.AuditCount : _auditStore.GetFiles().Count;
+        }
+        catch (Exception ex)
+        {
+            LocalLog.Warning(
+                LocalLog.Pick("清空后无法确认剩余记录数", "Failed to verify remaining audit rows after clearing."),
+                ex);
+        }
 
         if (remaining > 0)
         {
-            LocalLog.Warning(LocalLog.Pick($"记录：清空后仍有 {remaining} 个文件删不掉", $"After clearing, {remaining} audit files still could not be deleted."));
+            LocalLog.Warning(LocalLog.Pick($"记录：清空后仍有 {remaining} 条记录删不掉", $"After clearing, {remaining} audit rows still could not be deleted."));
             UiMessageBox.Show(
                 this,
-                $"有 {remaining} 个记录文件删不掉（可能正被其它程序占用）。\n" +
-                $"已删除 {response.Affected} 个。\n\n" +
-                $"可以稍后再试，或手动删除：\n{_auditStore.DirectoryPath}",
+                $"清空后仍有 {remaining} 条记录没有删掉（可能正被服务占用）。\n\n" +
+                $"可以稍后再试，或查看数据库：\n{ServicePaths.HistoryDatabaseFile}",
                 AppConstants.AppName,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);

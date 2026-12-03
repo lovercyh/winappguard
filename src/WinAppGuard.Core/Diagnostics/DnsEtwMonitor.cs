@@ -10,7 +10,15 @@ public sealed record DnsQueryRecord(
     string ProcessName,
     string QueryName,
     string Status,
-    int EventId);
+    int EventId)
+{
+    /// <summary>
+    /// 6.4.8：内存记录与 SQLite 行共用的稳定 ID。
+    /// 同一次查询的“发起/完成”事件会用它更新同一行，而不是插入两条。
+    /// 0 表示尚未分配（例如外部构造的记录）。
+    /// </summary>
+    public long EntryId { get; init; }
+}
 
 /// <summary>
 /// 3.5：用 ETW 实时会话采集 <c>Microsoft-Windows-DNS-Client</c> 的查询事件。
@@ -22,7 +30,7 @@ public sealed record DnsQueryRecord(
 ///   - 只能看到经过 Windows DNS 客户端的查询；浏览器/应用自己做 DoH/DoT 时看不到；
 ///   - 命中 hosts 文件、或纯缓存且不发事件的场景可能没有记录；
 ///   - 部分 Windows 版本会把查询记到 DNS Client 服务（svchost）名下，无法反推真实程序；
-///   - 记录保存在内存环形缓冲里（默认 2000 条），服务重启即清空；
+///   - 记录在内存环形缓冲里（默认 5000 条）；6.4.8 起由服务同时写入 SQLite，重启后保留；
 ///   - 只记域名 / PID / 结果码，不记录响应内容。
 /// </summary>
 public sealed class DnsEtwMonitor : IDisposable
@@ -49,11 +57,12 @@ public sealed class DnsEtwMonitor : IDisposable
     private readonly int _capacity;
 
     private EtwRealtimeSession? _session;
+    private long _nextId;
 
     /// <summary>3.7：每条新增/更新的 DNS 记录回调给 IDS；在 ETW 线程执行。</summary>
     public Action<DnsQueryRecord>? QueryObserved { get; set; }
 
-    public DnsEtwMonitor(int capacity = 2000)
+    public DnsEtwMonitor(int capacity = 5000)
     {
         _capacity = Math.Clamp(capacity, 100, 10_000);
     }
@@ -117,10 +126,62 @@ public sealed class DnsEtwMonitor : IDisposable
                     node.Value.ProcessName,
                     node.Value.QueryName,
                     node.Value.Status,
-                    node.Value.EventId));
+                    node.Value.EventId)
+                {
+                    EntryId = node.Value.Id,
+                });
             }
 
             return list;
+        }
+    }
+
+    /// <summary>
+    /// 6.4.8：服务启动时把数据库里的历史记录装回内存，
+    /// 这样“发起/完成”的更新仍然指向同一行，界面也能看到重启前的记录。
+    /// 传入顺序为新的在前（与 <see cref="Snapshot"/> 一致）。
+    /// </summary>
+    public void Import(IReadOnlyList<DnsQueryRecord> records)
+    {
+        if (records.Count == 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            // 从最旧的开始加，保证链表顺序仍是旧的在前；只装最近的 capacity 条。
+            var start = Math.Min(records.Count, _capacity) - 1;
+
+            for (var i = start; i >= 0; i--)
+            {
+                var record = records[i];
+
+                if (record.Pid <= 0 || string.IsNullOrEmpty(record.QueryName))
+                {
+                    continue;
+                }
+
+                var entry = new Entry
+                {
+                    Id = record.EntryId,
+                    TimeUtc = record.TimeUtc,
+                    Pid = record.Pid,
+                    ProcessPath = record.ProcessPath,
+                    ProcessName = record.ProcessName,
+                    QueryName = record.QueryName,
+                    Status = record.Status,
+                    EventId = record.EventId,
+                };
+
+                var node = _records.AddLast(entry);
+                _recent[$"{entry.Pid}|{entry.QueryName.ToLowerInvariant()}"] = node;
+
+                if (entry.Id > _nextId)
+                {
+                    _nextId = entry.Id;
+                }
+            }
         }
     }
 
@@ -213,6 +274,7 @@ public sealed class DnsEtwMonitor : IDisposable
             {
                 var entry = new Entry
                 {
+                    Id = ++_nextId,
                     TimeUtc = now,
                     Pid = pid,
                     ProcessPath = processPath,
@@ -248,7 +310,10 @@ public sealed class DnsEtwMonitor : IDisposable
             entry.ProcessName,
             entry.QueryName,
             entry.Status,
-            entry.EventId);
+            entry.EventId)
+        {
+            EntryId = entry.Id,
+        };
     // ---------------- TDH ----------------
 
     private static bool TryGetString(IntPtr record, string property, out string value)
@@ -367,6 +432,7 @@ public sealed class DnsEtwMonitor : IDisposable
 
     private sealed class Entry
     {
+        public long Id;
         public DateTime TimeUtc;
         public int Pid;
         public string? ProcessPath;

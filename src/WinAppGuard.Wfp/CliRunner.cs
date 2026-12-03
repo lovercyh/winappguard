@@ -6,6 +6,7 @@ using WinAppGuard.Core.Diagnostics.AntiScan;
 using WinAppGuard.Core.Diagnostics.NetworkDetection;
 using WinAppGuard.Core.Diagnostics.Traffic;
 using WinAppGuard.Core.ProtectedMode;
+using WinAppGuard.Core.Storage;
 using WinAppGuard.Core.Wfp;
 using WinAppGuard.Localization;
 using WinAppGuard.Models;
@@ -1860,8 +1861,18 @@ internal static class CliRunner
 
     private static int RunAuditTail(CommandLineOptions options)
     {
-        using var store = new AuditStore(ServicePaths.AuditDirectory);
-        var events = store.ReadRecent(options.Limit);
+        IReadOnlyList<AuditEvent> events;
+
+        if (File.Exists(ServicePaths.HistoryDatabaseFile))
+        {
+            using var history = new HistoryDatabase(readOnly: true);
+            events = history.ReadAudit(options.Limit);
+        }
+        else
+        {
+            using var store = new AuditStore(ServicePaths.AuditDirectory);
+            events = store.ReadRecent(options.Limit);
+        }
 
         if (IsJson(options))
         {

@@ -22,6 +22,12 @@ public static class ServicePaths
     /// <summary>审计记录目录（3.0-c 起由服务写入）。</summary>
     public static string AuditDirectory => Path.Combine(DataDirectory, "audit");
 
+    /// <summary>
+    /// 6.4.8：历史数据库（审计 / DNS / 流量累计）。
+    /// 服务写入；界面以只读方式打开，服务停止时也能离线查看。
+    /// </summary>
+    public static string HistoryDatabaseFile => Path.Combine(DataDirectory, "winappguard.db");
+
     /// <summary>审计设置（机器级；服务读写）。</summary>
     public static string AuditSettingsFile => Path.Combine(DataDirectory, "audit-settings.json");
 

@@ -383,6 +383,7 @@ partial class MainForm
         _safetyNoticeLabel.Name = "_safetyNoticeLabel";
         _safetyNoticeLabel.Size = new Size(1120, 20);
         _safetyNoticeLabel.TabIndex = 1;
+        _safetyNoticeLabel.Visible = false;
         // ⚠️ 这里的措辞必须和实际行为一致。
         // 有五处会联网：IP 归属查询（本程序自己的代码）、证书吊销检查
         // （Windows 证书服务代表程序发起）、域名推测（读 DNS 缓存，必要时向本机 DNS 补查询）、
@@ -437,10 +438,10 @@ partial class MainForm
         _tabControl.Controls.Add(_tabAudit);
         _tabControl.Controls.Add(_tabDns);
         _tabControl.Controls.Add(_tabSettings);
-        _tabControl.Location = new Point(24, 104);
+        _tabControl.Location = new Point(24, 72);
         _tabControl.Name = "_tabControl";
         _tabControl.SelectedIndex = 0;
-        _tabControl.Size = new Size(1132, 522);
+        _tabControl.Size = new Size(1132, 554);
         _tabControl.TabIndex = 3;
         _tabControl.SelectedIndexChanged += OnTabControlSelectedIndexChanged;
 
@@ -703,6 +704,7 @@ partial class MainForm
         _tabRules.UseVisualStyleBackColor = true;
 
         // 这一段说明是专门为了回答「我阻止了 chrome，为什么列表里找不到它了」。
+        _rulesNoticeLabel.Visible = false;
         _rulesNoticeLabel.Dock = DockStyle.Top;
         _rulesNoticeLabel.ForeColor = Color.FromArgb(191, 87, 0);
         _rulesNoticeLabel.Height = 46;
@@ -881,7 +883,6 @@ partial class MainForm
         // 先加 Fill，再加 Dock=Top 的，顺序决定谁占外面一条：最后加的最靠外。
         _tabRules.Controls.Add(_rulesGrid);
         _tabRules.Controls.Add(_rulesToolPanel);
-        _tabRules.Controls.Add(_rulesNoticeLabel);
 
         // ==================================================================
         // 页三：严格模式下白名单
@@ -896,6 +897,7 @@ partial class MainForm
         _tabWhitelist.Text = "严格模式下白名单";
         _tabWhitelist.UseVisualStyleBackColor = true;
 
+        _whitelistNoticeLabel.Visible = false;
         _whitelistNoticeLabel.Dock = DockStyle.Top;
         _whitelistNoticeLabel.ForeColor = Color.FromArgb(191, 87, 0);
         _whitelistNoticeLabel.Height = 80;
@@ -1059,7 +1061,6 @@ partial class MainForm
 
         _tabWhitelist.Controls.Add(_whitelistGrid);
         _tabWhitelist.Controls.Add(_whitelistToolPanel);
-        _tabWhitelist.Controls.Add(_whitelistNoticeLabel);
 
         // ==================================================================
         // 页三：设置
@@ -1084,6 +1085,7 @@ partial class MainForm
         _settingsNoticeLabel.Name = "_settingsNoticeLabel";
         _settingsNoticeLabel.Size = new Size(900, 60);
         _settingsNoticeLabel.TabIndex = 0;
+        _settingsNoticeLabel.Visible = false;
         _settingsNoticeLabel.Text =
             "开机自启的原理：在 Windows「任务计划程序」里创建一条名为 WinAppGuard 的任务，" +
             "让你每次登录 Windows 时自动启动本程序并最小化到托盘。" +
@@ -1092,7 +1094,7 @@ partial class MainForm
             "也可以自己打开 taskschd.msc 手动删除。";
 
         _autostartPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-        _autostartPanel.Location = new Point(6, 84);
+        _autostartPanel.Location = new Point(6, 6);
         _autostartPanel.Name = "_autostartPanel";
         _autostartPanel.Size = new Size(1060, 248);
         _autostartPanel.TabIndex = 1;
@@ -1171,7 +1173,7 @@ partial class MainForm
         //
         // 刻意**不用复选框**当开关：复选框一点就生效，而这个开关会把「默认出站动作」
         // 改成「阻止」—— 误触的代价是整台机器上不了网。按钮点击天然会走到确认框。
-        _strictModePanel.Location = new Point(6, 630);
+        _strictModePanel.Location = new Point(6, 552);
         _strictModePanel.Name = "_strictModePanel";
         _strictModePanel.Size = new Size(1060, 230);
         _strictModePanel.TabIndex = 4;
@@ -1238,7 +1240,7 @@ partial class MainForm
         // 因为上面插了一整块，任务定义面板整体往下挪。
         // 默认折叠：这块 XML 只有极少数场景要看，常驻会白占 220px，把设置页拉得很长。
         // 想看的人点上面的「查看任务计划原始定义…」展开。
-        _taskXmlPanel.Location = new Point(6, 906);
+        _taskXmlPanel.Location = new Point(6, 828);
         _taskXmlPanel.Name = "_taskXmlPanel";
         _taskXmlPanel.Size = new Size(1060, 220);
         _taskXmlPanel.TabIndex = 3;
@@ -1257,7 +1259,7 @@ partial class MainForm
         _taskXmlBox.WordWrap = false;
 
         // XML 面板默认折叠，用这个按钮展开/收起。
-        _toggleTaskXmlButton.Location = new Point(6, 872);
+        _toggleTaskXmlButton.Location = new Point(6, 794);
         _toggleTaskXmlButton.Name = "_toggleTaskXmlButton";
         _toggleTaskXmlButton.Size = new Size(240, 28);
         _toggleTaskXmlButton.TabIndex = 4;
@@ -1274,7 +1276,7 @@ partial class MainForm
         //   现在改成停靠布局：文字区 Dock=Fill 且开 AutoScroll（装不下就出滚动条，不会溢出去），
         //   日志和开关一起钉在底部（Dock=Bottom）。从结构上不可能重叠。
         _privacyPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-        _privacyPanel.Location = new Point(6, 342);
+        _privacyPanel.Location = new Point(6, 264);
         _privacyPanel.Name = "_privacyPanel";
         _privacyPanel.Size = new Size(1060, 280);
         _privacyPanel.TabIndex = 2;
@@ -1389,7 +1391,6 @@ partial class MainForm
         _tabSettings.Controls.Add(_strictModePanel);
         _tabSettings.Controls.Add(_privacyPanel);
         _tabSettings.Controls.Add(_autostartPanel);
-        _tabSettings.Controls.Add(_settingsNoticeLabel);
 
         // ---------- 退出按钮 ----------
         _exitButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
@@ -1557,7 +1558,6 @@ partial class MainForm
         AutoScaleMode = AutoScaleMode.Font;
         ClientSize = new Size(1180, 700);
         Controls.Add(_tabControl);
-        Controls.Add(_safetyNoticeLabel);
         Controls.Add(_titleLabel);
         Controls.Add(_openSourceLink);
         Controls.Add(_exitButton);

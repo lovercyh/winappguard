@@ -101,7 +101,7 @@ public sealed class AppSettings
     public bool AuditEnabled { get; set; } = true;
 
     /// <summary>
-    /// 审计记录保留多少天（2.1.3 起可调：1 / 3 / 7 / 30）。
+    /// 审计记录保留多少天（2.1.3 起可调：1 / 3 / 7 / 30；6.4.8 起可用 0 表示“直到 5000 条上限”）。
     ///
     /// 它是 **settings.json 里唯一的数字**：其余字段仍然是布尔值。
     /// 允许它存在的前提是"它不携带任何隐私信息"—— 只是一个天数。
@@ -126,8 +126,8 @@ public sealed class AppSettings
     /// </summary>
     public bool NewProgramDefaultBlockEnabled { get; set; }
 
-    /// <summary>保留期下限（1 天）。</summary>
-    public const int MinAuditRetentionDays = 1;
+    /// <summary>保留期下限（0 = “直到 5000 条上限”）。</summary>
+    public const int MinAuditRetentionDays = 0;
 
     /// <summary>保留期上限（30 天）。</summary>
     public const int MaxAuditRetentionDays = 30;

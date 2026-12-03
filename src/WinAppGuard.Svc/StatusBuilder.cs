@@ -120,6 +120,7 @@ internal static class StatusBuilder
         status.AuditEnabled = audit.Enabled;
         status.AuditDomainLookup = audit.DomainLookup;
         status.AuditRetentionDays = audit.RetentionDays;
+        status.DnsRetentionDays = audit.DnsRetentionDays;
         status.AuditCollecting = AuditHost.Collecting;
         status.AuditEventsWritten = AuditHost.EventsWritten;
 

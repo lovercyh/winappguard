@@ -123,7 +123,7 @@ internal static class ServiceCatalog
         Route(router, ServiceProtocol.Commands.QueryDns, DnsModule, context => new QueryView
         {
             Ok = true,
-            DnsRecords = DnsHost.Snapshot(500),
+            DnsRecords = DnsHost.Snapshot(DnsHost.MaxPersistedRecords),
         });
 
         Route(router, ServiceProtocol.Commands.ClearDns, DnsModule, context => new WriteResult

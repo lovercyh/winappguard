@@ -357,6 +357,7 @@ public sealed partial class MainForm
             Location = new Point(0, 0),
             Width = 1000,
             Height = 20,
+            Visible = false,
             ForeColor = Color.FromArgb(191, 87, 0),
             Text = Localizer.T("反端口扫描只检测入站 TCP SYN，不读载荷、不阻断已有连接；自动封禁默认关闭。"),
             AutoEllipsis = true,
@@ -468,6 +469,7 @@ public sealed partial class MainForm
             Location = new Point(0, 80),
             Width = 1000,
             Height = 22,
+            Visible = false,
             ForeColor = SystemColors.GrayText,
             Text = Localizer.T(
                 "Npcap 只读取入站头部（TCP SYN / UDP / ICMP）；封禁使用 WFP 入站 accept 层，只拦新流量。"),
@@ -484,12 +486,10 @@ public sealed partial class MainForm
 
         top.Controls.AddRange(new Control[]
         {
-            notice,
             _antiSearchBox,
             _antiSeverityFilter,
             actions,
             _antiStatusLabel,
-            hint,
         });
 
         _antiSplit = new SplitContainer

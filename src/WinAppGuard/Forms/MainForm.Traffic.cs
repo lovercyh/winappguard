@@ -69,6 +69,7 @@ public sealed partial class MainForm
             Location = new Point(0, 0),
             Width = 1000,
             Height = 20,
+            Visible = false,
             ForeColor = Color.FromArgb(191, 87, 0),
             Text = Localizer.T(
                 "精确统计（Npcap）：按网卡上真实出现的字节计数，含重传与被拒绝的入站包，不含回环。"),
@@ -190,7 +191,6 @@ public sealed partial class MainForm
 
         top.Controls.AddRange(new Control[]
         {
-            notice,
             _trafficSearchBox,
             actions,
             _trafficSummaryLabel,
@@ -299,13 +299,13 @@ public sealed partial class MainForm
 
             if (result is not null)
             {
-                _trafficServiceAvailable = true;
+                _trafficServiceAvailable = result.Value.FromService;
                 _trafficRecords = result.Value.Records;
                 _trafficStartedUtc = result.Value.StartedUtc;
                 _trafficSeries = result.Value.Series;
                 _trafficStatus = result.Value.Status;
 
-                if (!_trafficAdapterSynced)
+                if (_trafficServiceAvailable && !_trafficAdapterSynced)
                 {
                     _trafficAdapterSynced = true;
 
@@ -359,7 +359,7 @@ public sealed partial class MainForm
         }
     }
 
-    private static TrafficRecordsResult? QueryTrafficRecordsSnapshot()
+    private TrafficRecordsResult? QueryTrafficRecordsSnapshot()
     {
         try
         {
@@ -368,13 +368,52 @@ public sealed partial class MainForm
                 TimeSpan.FromSeconds(2),
                 out _);
 
-            return view is null
-                ? null
-                : new TrafficRecordsResult(
+            if (view is not null)
+            {
+                return new TrafficRecordsResult(
                     view.Programs ?? new List<TrafficDto>(),
                     view.TrafficStartedUtc,
                     view.Series,
-                    view.Status);
+                    view.Status,
+                    FromService: true);
+            }
+        }
+        catch (Exception)
+        {
+            // 服务不可用时继续尝试离线读取。
+        }
+
+        // 6.4.8：服务停止时从 SQLite 读累计值（速率为 0，曲线为空）。
+        try
+        {
+            if (!_history.Exists)
+            {
+                return null;
+            }
+
+            var (programs, startedUtc) = _history.LoadTraffic();
+            var records = programs.Select(program => new TrafficDto
+            {
+                Key = program.Key,
+                Path = program.Path,
+                Name = program.Name,
+                IsPathKnown = program.IsPathKnown,
+                BytesIn = program.TcpBytesIn + program.UdpBytesIn + program.OtherBytesIn,
+                BytesOut = program.TcpBytesOut + program.UdpBytesOut + program.OtherBytesOut,
+                TcpBytesIn = program.TcpBytesIn,
+                TcpBytesOut = program.TcpBytesOut,
+                UdpBytesIn = program.UdpBytesIn,
+                UdpBytesOut = program.UdpBytesOut,
+                PacketsIn = program.PacketsIn,
+                PacketsOut = program.PacketsOut,
+                RateIn = 0,
+                RateOut = 0,
+                Sampled = false,
+                LastSeenUtc = program.LastSeenUtc,
+            }).ToList();
+
+            return new TrafficRecordsResult(
+                records, startedUtc, Series: null, Status: null, FromService: false);
         }
         catch (Exception)
         {
@@ -386,7 +425,8 @@ public sealed partial class MainForm
         List<TrafficDto> Records,
         DateTime? StartedUtc,
         TrafficSeriesDto? Series,
-        TrafficStatusDto? Status);
+        TrafficStatusDto? Status,
+        bool FromService);
 
     private void RebuildTrafficView()
     {
@@ -630,7 +670,7 @@ public sealed partial class MainForm
 
         if (!_trafficServiceAvailable && total > 0)
         {
-            text += Localizer.T(" · 服务不可用，显示上次数据");
+            text += Localizer.T(" · 服务不可用，显示已保存数据");
         }
 
         _trafficSummaryLabel.Text = text;
@@ -900,17 +940,17 @@ public sealed partial class MainForm
         var confirmed = ConfirmForm.Show(
             owner: DialogOwner,
             title: "清空流量统计",
-            question: "确定要清空本次运行的流量统计吗？",
+            question: "确定要清空全部流量统计吗？",
             details: new[]
             {
                 new KeyValuePair<string, string>(
-                    "将要做的", "把所有程序的入站 / 出站计数和速率曲线归零"),
+                    "将要做的", "把所有程序的入站 / 出站累计值和速率曲线归零"),
                 new KeyValuePair<string, string>(
-                    "影响", "只影响流量记录；规则、白名单和临时锁网都不变"),
+                    "影响", "会同时删除本机保存的流量累计；规则、白名单和临时锁网都不变"),
             },
             warnings: new[]
             {
-                "服务重启后本来也会从 0 开始。",
+                "清空后无法恢复。",
                 "不会修改任何规则或 Windows 防火墙设置。",
             },
             confirmText: "清空统计");

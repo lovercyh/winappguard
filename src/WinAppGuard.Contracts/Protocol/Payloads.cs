@@ -94,6 +94,8 @@ public sealed class AuditSettings : RequestPayload
     public bool? AuditDomainLookup { get; set; }
 
     public int? AuditRetentionDays { get; set; }
+
+    public int? DnsRetentionDays { get; set; }
 }
 
 public sealed class TrafficConfig : RequestPayload

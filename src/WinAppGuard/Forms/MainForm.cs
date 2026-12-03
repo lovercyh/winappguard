@@ -377,6 +377,7 @@ public partial class MainForm : Form
         InitializeAntiScanPage();
         InitializeHealthPage();
         InitializeProgramProfilePage();
+        InitializePageHelpButton();
 
         // 5.9：所有可见页共用一个刷新调度器；后台通知定时器仍独立。
         RegisterPageRefresh();
@@ -621,6 +622,7 @@ public partial class MainForm : Form
         _uiScheduler?.Dispose();
         _uiCancellation.Cancel();
         _auditStore.Dispose();
+        _history.Dispose();
 
         // 5.8：新程序默认阻止是服务里的临时动态过滤器；界面退出时主动释放，
         // 避免留下用户已经看不到入口的临时阻止。
@@ -6140,7 +6142,7 @@ public partial class MainForm : Form
             // 会话活在服务里：服务不在了，严格模式必然已经撤销。
             _strictModeEnabled = false;
             _strictModePermittedCount = 0;
-            _dnsCollecting = false;
+            ApplyDnsServiceUnavailable();
             NotifyLockdownEndedByService();
             RefreshStrictModeStatus();
 
@@ -6155,7 +6157,7 @@ public partial class MainForm : Form
 
         _strictModeEnabled = status.StrictModeActive;
         _strictModePermittedCount = status.StrictModePermittedCount;
-        _dnsCollecting = status.DnsCollecting;
+        ApplyDnsStatus(status);
         _lockdownActive = status.StrictModeLockdownActive;
         _lockdownExpiresUtc = status.StrictModeLockdownExpiresUtc;
         RefreshStrictModeStatus();

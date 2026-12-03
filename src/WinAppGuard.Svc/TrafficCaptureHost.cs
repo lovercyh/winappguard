@@ -4,6 +4,7 @@ using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
 using WinAppGuard.Core.Diagnostics.AntiScan;
 using WinAppGuard.Core.Diagnostics.Traffic;
+using WinAppGuard.Core.Storage;
 
 namespace WinAppGuard.Service;
 
@@ -13,16 +14,17 @@ namespace WinAppGuard.Service;
 /// 数据来自 Npcap 的独立采集会话（与 4.0 反扫描的会话互不影响）：
 ///   - 采集线程只做「每包事实」；
 ///   - 本宿主每秒刷新端点表、聚合一次、更新速率曲线；
-///   - 只存内存，服务重启或「清空」后归零。
-///
-/// ETW 不再参与流量统计：它只保留给 IDS 的 flow 回调（见 TrafficHost）。
+///   - 6.4.8：累计值和统计起始时间写入 SQLite，服务重启/覆盖升级后继续累加；
+///     5 分钟速率曲线仍只在内存里，重启后重新开始。
 /// </summary>
 internal static class TrafficCaptureHost
 {
     private static readonly object Gate = new();
+    private static readonly object PersistGate = new();
 
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan StatsInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PersistInterval = TimeSpan.FromSeconds(5);
 
     /// <summary>超过这个包速率才开始采样（默认关闭采样）。</summary>
     private const long SampleThresholdPps = 200_000;
@@ -36,6 +38,8 @@ internal static class TrafficCaptureHost
     private static DateTime _startedUtc = DateTime.UtcNow;
     private static DateTime _nextRetryUtc = DateTime.MinValue;
     private static DateTime _nextStatsUtc = DateTime.MinValue;
+    private static DateTime _nextPersistUtc = DateTime.MinValue;
+    private static string? _lastPersistSignature;
     private static DateTime _lastPpsUtc = DateTime.UtcNow;
     private static long _lastPackets;
     private static long _pps;
@@ -78,9 +82,12 @@ internal static class TrafficCaptureHost
             _lastError = null;
             _nextRetryUtc = DateTime.MinValue;
             _nextStatsUtc = DateTime.MinValue;
+            _nextPersistUtc = DateTime.UtcNow.Add(PersistInterval);
+            _lastPersistSignature = null;
         }
 
         Aggregator.Clear();
+        LoadPersistedTraffic();
         StartQueue();
         EnsureCapture();
 
@@ -114,6 +121,9 @@ internal static class TrafficCaptureHost
         capture?.Stop();
         capture?.Dispose();
         StopQueue();
+
+        // 停止采集后把最后的累计值写一次，再清内存。
+        SavePersistedTraffic(force: true);
         Aggregator.Clear();
 
         ServiceLog.Info("WAG-TRAFFIC-011", "Precise traffic collection stopped.");
@@ -331,8 +341,26 @@ internal static class TrafficCaptureHost
             capture = _capture;
         }
 
-        Aggregator.Clear();
-        capture?.ResetStatistics();
+        lock (PersistGate)
+        {
+            Aggregator.Clear();
+            capture?.ResetStatistics();
+
+            try
+            {
+                HistoryDatabase.Shared.ClearTraffic();
+            }
+            catch (Exception ex)
+            {
+                ServiceLog.Warning("WAG-TRAFFIC-019", "Failed to clear persisted traffic counters.", ex);
+            }
+
+            lock (Gate)
+            {
+                _lastPersistSignature = null;
+                _nextPersistUtc = DateTime.UtcNow.Add(PersistInterval);
+            }
+        }
 
         ServiceLog.Operation(
             "WAG-TRAFFIC-013",
@@ -431,6 +459,8 @@ internal static class TrafficCaptureHost
             Aggregator.SetOwnerLookup(EndpointOwnerTable.Capture());
             Aggregator.Tick(DateTime.UtcNow);
 
+            var persist = false;
+
             lock (Gate)
             {
                 var capture = _capture;
@@ -450,10 +480,21 @@ internal static class TrafficCaptureHost
                     _nextStatsUtc = now.Add(StatsInterval);
                 }
 
+                if (now >= _nextPersistUtc)
+                {
+                    _nextPersistUtc = now.Add(PersistInterval);
+                    persist = true;
+                }
+
                 var elapsed = Math.Max(0.001, (now - _lastPpsUtc).TotalSeconds);
                 _pps = (long)Math.Max(0, (packets - _lastPackets) / elapsed);
                 _lastPackets = packets;
                 _lastPpsUtc = now;
+            }
+
+            if (persist)
+            {
+                SavePersistedTraffic(force: false);
             }
         }
         catch (Exception ex)
@@ -585,6 +626,96 @@ internal static class TrafficCaptureHost
 
         previous?.Stop();
         previous?.Dispose();
+    }
+
+    private static void LoadPersistedTraffic()
+    {
+        try
+        {
+            var (programs, startedUtc) = HistoryDatabase.Shared.LoadTraffic();
+
+            if (programs.Count > 0)
+            {
+                Aggregator.Import(programs);
+            }
+
+            if (startedUtc is { } started)
+            {
+                lock (Gate)
+                {
+                    _startedUtc = started;
+                }
+            }
+
+            if (programs.Count > 0 || startedUtc is not null)
+            {
+                ServiceLog.Operation(
+                    "WAG-TRAFFIC-020",
+                    $"Restored {programs.Count} persisted traffic counters (started {_startedUtc:O}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-TRAFFIC-021", "Failed to restore persisted traffic counters.", ex);
+        }
+    }
+
+    private static void SavePersistedTraffic(bool force)
+    {
+        lock (PersistGate)
+        {
+            try
+            {
+                lock (Gate)
+                {
+                    // 停止后再进来的定时器回调不要用空/旧快照覆盖已经保存的数据；
+                    // Stop() 自己的 force 保存除外。
+                    if (!force && !_started)
+                    {
+                        return;
+                    }
+                }
+
+                var snapshot = Aggregator.Snapshot(sampled: false);
+                var signature = BuildPersistSignature(snapshot.Programs);
+                DateTime startedUtc;
+
+                lock (Gate)
+                {
+                    if (!force && string.Equals(signature, _lastPersistSignature, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    _lastPersistSignature = signature;
+                    startedUtc = _startedUtc;
+                }
+
+                HistoryDatabase.Shared.SaveTraffic(snapshot.Programs, startedUtc);
+            }
+            catch (Exception ex)
+            {
+                ServiceLog.Warning("WAG-TRAFFIC-022", "Failed to persist traffic counters.", ex);
+            }
+        }
+    }
+
+    private static string BuildPersistSignature(IReadOnlyList<TrafficProgramSnapshot> programs)
+    {
+        long bytes = 0;
+        long packets = 0;
+        long lastSeen = 0;
+
+        foreach (var program in programs)
+        {
+            bytes += program.TcpBytesIn + program.TcpBytesOut
+                     + program.UdpBytesIn + program.UdpBytesOut
+                     + program.OtherBytesIn + program.OtherBytesOut;
+            packets += program.PacketsIn + program.PacketsOut;
+            lastSeen = Math.Max(lastSeen, program.LastSeenUtc.Ticks);
+        }
+
+        return $"{programs.Count}|{bytes}|{packets}|{lastSeen}";
     }
 
     private static TrafficDto ToDto(TrafficProgramSnapshot program, bool sampled)

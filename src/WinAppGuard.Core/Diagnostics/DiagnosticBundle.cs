@@ -7,6 +7,7 @@ using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core.Audit;
 using WinAppGuard.Core.Diagnostics.AntiScan;
+using WinAppGuard.Core.Storage;
 using WinAppGuard.Models;
 
 namespace WinAppGuard.Core.Diagnostics;
@@ -466,8 +467,23 @@ public static class DiagnosticBundle
     {
         try
         {
-            using var store = new AuditStore(auditDirectory);
-            var events = store.ReadRecent(int.MaxValue);
+            IReadOnlyList<AuditEvent> events = Array.Empty<AuditEvent>();
+
+            // 6.4.8：优先使用 SQLite 里的记录；只有数据库不存在时才退回旧版 JSONL。
+            if (string.Equals(
+                    Path.GetFullPath(auditDirectory),
+                    Path.GetFullPath(ServicePaths.AuditDirectory),
+                    StringComparison.OrdinalIgnoreCase)
+                && File.Exists(ServicePaths.HistoryDatabaseFile))
+            {
+                using var history = new HistoryDatabase(readOnly: true);
+                events = history.ReadAudit(int.MaxValue);
+            }
+            else
+            {
+                using var store = new AuditStore(auditDirectory);
+                events = store.ReadRecent(int.MaxValue);
+            }
 
             counts["auditEvents"] = events.Count;
             AddText(zip, "data/audit.csv", DiagnosticCsv.Audit(events));
@@ -566,7 +582,7 @@ public static class DiagnosticBundle
            "  - 程序路径、PID、远端 IP / 端口\r\n" +
            "  - DNS 查询记录\r\n" +
            "  - 防火墙规则（本工具创建的规则）\r\n" +
-           "  - 审计记录（CSV + 原始 .jsonl）\r\n" +
+           "  - 审计记录（CSV）\r\n" +
            "  - 新程序联网提醒记录\r\n" +
            "  - 流量、网络检测 / IDS / 局域网 / IPv6 / 配置完整性事件\r\n" +
            "  - 界面与服务日志\r\n" +

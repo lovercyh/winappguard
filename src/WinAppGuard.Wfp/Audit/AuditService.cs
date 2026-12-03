@@ -1,13 +1,14 @@
+using WinAppGuard.Core.Storage;
 using WinAppGuard.Models;
 
 namespace WinAppGuard.Core.Audit;
 
 /// <summary>
-/// 审计服务：把三个数据源串起来，统一写进 <see cref="AuditStore"/>。
+/// 审计服务：把三个数据源串起来，统一写进 <see cref="HistoryDatabase"/>（SQLite）。
 ///
 /// <code>
 ///   DNS 缓存快照（每 3 秒）──→ DomainIndex ─┐
-///   连接表轮询（每 3 秒）──→ 差集 ──────────┼─→ AuditEvent → JSONL
+///   连接表轮询（每 3 秒）──→ 差集 ──────────┼─→ AuditEvent → SQLite
 ///   WFP 拦截事件（实时）──────────────────┘
 /// </code>
 ///
@@ -19,7 +20,7 @@ namespace WinAppGuard.Core.Audit;
 /// </summary>
 internal sealed class AuditService : IDisposable
 {
-    private readonly AuditStore _store;
+    private readonly HistoryDatabase _history;
     private readonly DomainIndex _domains = new();
     private readonly ConnectionTracker _connections = new();
     private readonly object _writeGate = new();
@@ -32,14 +33,19 @@ internal sealed class AuditService : IDisposable
     private Thread? _thread;
     private WfpDropCollector? _drops;
     private DateTime _nextPurge;
+    private readonly int _retentionDays;
 
     internal AuditService(
         string? directory = null,
         int pollSeconds = 3,
         int retentionDays = AuditStore.DefaultRetentionDays,
-        bool allowDomainLookup = true)
+        bool allowDomainLookup = true,
+        HistoryDatabase? history = null)
     {
-        _store = new AuditStore(directory, retentionDays: retentionDays);
+        // directory 参数保留是为了兼容旧调用点；6.4.8 起审计记录写入 SQLite。
+        _ = directory;
+        _history = history ?? HistoryDatabase.Shared;
+        _retentionDays = retentionDays;
         PollSeconds = Math.Max(1, pollSeconds);
         AllowDomainLookup = allowDomainLookup;
         _nextPurge = DateTime.Now.Date.AddDays(1);
@@ -81,7 +87,7 @@ internal sealed class AuditService : IDisposable
         }
     }
 
-    internal AuditStore Store => _store;
+    internal int RetentionDays => _retentionDays;
 
     /// <summary>启动。会尝试订阅 WFP 拦截事件；失败只记错误，不阻止轮询。</summary>
     internal void Start()
@@ -96,15 +102,15 @@ internal sealed class AuditService : IDisposable
         // 单独 try：清理失败不应该连累下面的拦截事件订阅。
         try
         {
-            var purged = _store.PurgeExpired(DateTime.Now);
+            var purged = PruneAuditHistory();
             if (purged > 0)
             {
-                LocalLog.Operation($"[WAG-AUDIT-040] Purged {purged} expired audit files (retention {_store.RetentionDays} days).");
+                LocalLog.Operation($"[WAG-AUDIT-040] Purged {purged} audit rows (retention {DescribeRetention()}).");
             }
         }
         catch (Exception ex)
         {
-            LocalLog.Warning("[WAG-AUDIT-041] Failed to purge expired audit files (recording continues).", ex);
+            LocalLog.Warning("[WAG-AUDIT-041] Failed to purge expired audit rows (recording continues).", ex);
         }
 
         try
@@ -139,7 +145,6 @@ internal sealed class AuditService : IDisposable
     {
         if (!IsRunning)
         {
-            _store.Dispose();
             return;
         }
 
@@ -164,7 +169,6 @@ internal sealed class AuditService : IDisposable
 
         _cancellation?.Dispose();
         _cancellation = null;
-        _store.Dispose();
 
         LocalLog.Info($"[WAG-AUDIT-044] Audit capture stopped: {EventsWritten} events written, {DropsSeen} blocked.");
     }
@@ -221,13 +225,13 @@ internal sealed class AuditService : IDisposable
                     });
                 }
 
-                // ---- 每天清理一次过期文件 ----
+                // ---- 每天清理一次过期记录 ----
                 if (DateTime.Now >= _nextPurge)
                 {
-                    var deleted = _store.PurgeExpired(DateTime.Now);
+                    var deleted = PruneAuditHistory();
                     if (deleted > 0)
                     {
-                        LocalLog.Info($"[WAG-AUDIT-045] Purged {deleted} expired audit files.");
+                        LocalLog.Info($"[WAG-AUDIT-045] Purged {deleted} audit rows ({DescribeRetention()}).");
                     }
 
                     _nextPurge = DateTime.Now.Date.AddDays(1);
@@ -312,10 +316,31 @@ internal sealed class AuditService : IDisposable
         }
     }
 
-    private void Write(AuditEvent auditEvent)
-    {        lock (_writeGate)
+    /// <summary>
+    /// 按当前设置清理审计记录：
+    ///   - 1/3/7/30 天：删除早于截止时间的记录；
+    ///   - 0（直到 5000 条上限）：不按时间删除，只保留最近 5000 条。
+    /// </summary>
+    private int PruneAuditHistory()
+    {
+        if (_retentionDays <= 0)
         {
-            _store.Append(auditEvent);
+            return _history.PruneAuditToLimit(AppConstants.AuditDisplayLimit);
+        }
+
+        return _history.PruneAudit(DateTime.UtcNow.AddDays(-_retentionDays));
+    }
+
+    private string DescribeRetention()
+        => _retentionDays <= 0
+            ? $"keep latest {AppConstants.AuditDisplayLimit} rows"
+            : $"retention {_retentionDays} days";
+
+    private void Write(AuditEvent auditEvent)
+    {
+        lock (_writeGate)
+        {
+            _history.AppendAudit(auditEvent);
             Interlocked.Increment(ref _eventsWritten);
         }
     }

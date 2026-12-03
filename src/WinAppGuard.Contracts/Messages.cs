@@ -46,6 +46,9 @@ public sealed class ServiceRequest
 
     public int? AuditRetentionDays { get; set; }
 
+    /// <summary>6.4.8：DNS 页自己的保留期（null = 不改这一项）。0 = 直到 5000 条上限。</summary>
+    public int? DnsRetentionDays { get; set; }
+
     /// <summary>3.5：批量查询路径的 PID 列表（最多 64 个）。</summary>
     public List<int>? Pids { get; set; }
 
@@ -1197,6 +1200,9 @@ public sealed class ServiceStatus
 
     /// <summary>审计设置：保留天数。</summary>
     public int AuditRetentionDays { get; set; }
+
+    /// <summary>6.4.8：DNS 页自己的保留天数（0 = 直到 5000 条上限）。</summary>
+    public int DnsRetentionDays { get; set; }
 
     /// <summary>本次服务运行以来写入的记录条数。</summary>
     public int AuditEventsWritten { get; set; }

@@ -102,6 +102,7 @@ public sealed partial class MainForm
             Location = new Point(0, 64),
             Width = 1000,
             Height = 22,
+            Visible = false,
             ForeColor = SystemColors.GrayText,
             AutoEllipsis = true,
             Text = Localizer.T("服务端每 30 秒采集一次；只告警，不会自动修改 hosts 或代理设置。"),
@@ -117,7 +118,7 @@ public sealed partial class MainForm
 
         top.Controls.AddRange(new Control[]
         {
-            actions, _configAutoRefreshCheckBox, _configStatusLabel, _configHintLabel,
+            actions, _configAutoRefreshCheckBox, _configStatusLabel,
         });
 
         _configItemGrid = CreateLanGrid(

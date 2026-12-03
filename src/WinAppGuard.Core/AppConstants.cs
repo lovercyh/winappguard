@@ -13,6 +13,15 @@ public static class AppConstants
     public const string AppName = "WinAppGuard";
 
     /// <summary>
+    /// 6.4.8：DNS 历史最多保留 / 显示多少条。
+    /// 超过后自动删除最旧的记录；后续要扩大上限，只改这一处。
+    /// </summary>
+    public const int DnsHistoryLimit = 5000;
+
+    /// <summary>6.4.8：记录页一次显示多少条（不改变数据库里的保留期）。</summary>
+    public const int AuditDisplayLimit = 5000;
+
+    /// <summary>
     /// 本工具创建的所有防火墙规则都必须以此前缀开头。
     ///
     /// 安全约定：删除规则时只允许删除该前缀的规则。

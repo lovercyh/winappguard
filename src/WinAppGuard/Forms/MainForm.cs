@@ -5706,6 +5706,9 @@ public partial class MainForm : Form
         // 展开时顺手重新读一次，避免看到几小时前的旧内容。
         if (_taskXmlPanel.Visible)
         {
+            // 面板默认隐藏，AutoScroll 不会在隐藏时给它算滚动偏移；
+            // 直接显示会留在设计时的旧 Y 坐标，和按钮之间出现大片空白。
+            _taskXmlPanel.Top = _toggleTaskXmlButton.Bottom + 8;
             RefreshAutoStartStatus();
         }
     }

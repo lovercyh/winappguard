@@ -81,6 +81,7 @@ internal sealed record ProcessEtwStatus(
     bool Running,
     bool Fallback,
     int TableEntries,
+    long TableEvictions,
     long EventsSeen,
     long ParseFailures,
     long LolbinMatches,
@@ -146,6 +147,7 @@ internal static class ProcessEtwHost
                 monitor?.IsRunning == true,
                 monitor is null || !monitor.IsRunning,
                 Table.Count,
+                Table.EvictedCount,
                 monitor?.EventsSeen ?? 0,
                 monitor?.ParseFailures ?? 0,
                 monitor?.LolbinMatches ?? 0,
@@ -166,6 +168,11 @@ internal static class ProcessEtwHost
             }
 
             if (_monitor?.IsRunning == true)
+            {
+                return;
+            }
+
+            if (_monitor?.RetryAfterUtc is { } retryAfter && retryAfter > DateTime.UtcNow)
             {
                 return;
             }

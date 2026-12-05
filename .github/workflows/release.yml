@@ -30,6 +30,17 @@ jobs:
           ABUSE_CH_AUTH_KEY: ${{ secrets.ABUSE_CH_AUTH_KEY }}
         run: powershell -ExecutionPolicy Bypass -File .\build\publish.ps1
 
+      - name: 校验版本提交号
+        shell: pwsh
+        run: |
+          $exe = '.\dist\WinAppGuard.exe'
+          $product = (Get-Item $exe).VersionInfo.ProductVersion
+          $sha = git rev-parse --short HEAD
+          if ($product -notmatch [regex]::Escape("+$sha")) {
+            throw "ProductVersion 未包含当前提交 $sha：$product"
+          }
+          Write-Host "OK：ProductVersion=$product"
+
       # 发布前先自检：审计不过就不发。
       # 审计是只读的，不需要管理员权限，所以能在 runner 上跑。
       - name: 发布前审计

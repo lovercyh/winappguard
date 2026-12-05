@@ -28,26 +28,16 @@ $rows = $lines | ConvertFrom-Csv -Header $header
 $ips = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $domains = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 
+$allowlistPath = Join-Path $PSScriptRoot "..\..\third_party\threatfox\allowlist.json"
+
+if (-not (Test-Path $allowlistPath)) {
+    throw "Missing allowlist: $allowlistPath"
+}
+
+# 6.5.0：allowlist 的唯一来源；C# 运行时也从同一份 JSON 读取。
 $allowlist = @(
-    "microsoft.com", "windows.com", "windowsupdate.com", "microsoftonline.com",
-    "msedge.net", "azureedge.net", "live.com", "msn.com", "bing.com",
-    "office.com", "office365.com", "sharepoint.com", "apple.com", "icloud.com",
-    "mzstatic.com", "google.com", "gstatic.com", "googleapis.com", "gvt1.com",
-    "gvt2.com", "mozilla.org", "mozilla.net", "digicert.com", "letsencrypt.org",
-    "globalsign.com", "sectigo.com", "verisign.com", "symantec.com",
-    "adobe.com", "java.com",
-    # 共享平台：URL 型 IOC 只代表某个路径，不能把整个主机当成恶意域名。
-    # 与 ThreatFoxIocStore.AllowlistedSuffixes 保持一致。
-    "github.com", "githubusercontent.com", "github.io",
-    "gitlab.com", "bitbucket.org", "gitee.com", "sourceforge.net",
-    "jsdelivr.net", "unpkg.com", "npmjs.com", "pypi.org", "pythonhosted.org",
-    "nuget.org", "crates.io", "docker.io", "ghcr.io",
-    "t.me", "telegram.me", "telegram.org",
-    "pastebin.com",
-    "discord.com", "discordapp.com", "discord.gg",
-    "steamcommunity.com", "steampowered.com", "steamstatic.com",
-    "dropbox.com", "dropboxusercontent.com", "mediafire.com", "mega.nz", "1drv.ms",
-    "bit.ly", "tinyurl.com"
+    (Get-Content $allowlistPath -Raw -Encoding UTF8 | ConvertFrom-Json) |
+        ForEach-Object { $_ }
 )
 
 function Test-Allowlisted([string]$domain) {

@@ -362,6 +362,8 @@
     "30 天": "30 days",
     "直到 5000 条上限": "Up to 5000 rows",
     "DNS 记录保留": "DNS retention",
+    "仅显示最近 1000 条": "showing the latest 1000 only",
+    "折叠回环/本机 DNS": "Collapse loopback/local DNS",
     "记录连接": "Record connections",
     "域名推测（会向本机 DNS 服务器发查询）": "Domain guessing (may query your DNS server)",
     "时间": "Time",

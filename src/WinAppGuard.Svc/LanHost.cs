@@ -1854,6 +1854,8 @@ internal static class LanHost
                 DhcpServers = snapshot.DhcpServers,
                 Blocks = snapshot.Blocks,
                 BaselineReadyUtc = snapshot.BaselineUtc,
+                TrustedDevices = analyzer.TrustedDevices.ToList(),
+                Devices = analyzer.Devices.ToList(),
                 TrustedDnsServers = _dnsAnalyzer?.TrustedServers ?? new List<string>(),
                 DnsBaselineReadyUtc = _dnsAnalyzer?.BaselineUtc,
             });

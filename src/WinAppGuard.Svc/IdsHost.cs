@@ -534,12 +534,23 @@ internal static class IdsHost
 
                 try
                 {
-                    foreach (var address in Dns.GetHostAddresses(domain)
+                    // DNS 查询可能被坏 DNS / 断网拖住。放到线程池并限时，
+                    // 超时后明确告诉用户“仅拦截已解析 IP”。
+                    var lookup = Task.Run(() => Dns.GetHostAddresses(domain));
+                    var addresses = lookup.WaitAsync(TimeSpan.FromSeconds(3))
+                        .GetAwaiter()
+                        .GetResult();
+
+                    foreach (var address in addresses
                                  .Where(address => !IPAddress.IsLoopback(address))
                                  .Take(8))
                     {
                         targets.Add(("ip", address.ToString()));
                     }
+                }
+                catch (TimeoutException)
+                {
+                    failure = "域名解析超时：仅拦截已解析 IP，或改用「拦截此程序」。";
                 }
                 catch (Exception ex)
                 {

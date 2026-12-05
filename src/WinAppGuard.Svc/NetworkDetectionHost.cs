@@ -1,6 +1,7 @@
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
+using WinAppGuard.Core.Diagnostics;
 using WinAppGuard.Core.Diagnostics.NetworkDetection;
 using WinAppGuard.Core.Diagnostics.Processes;
 using WinAppGuard.Core.Features.ProgramProfile;
@@ -517,10 +518,46 @@ internal static class NetworkDetectionHost
         reader?.Dispose();
     }
 
+    private static bool ShouldSuppressDnsTtlAlert(NetworkAlert alert)
+    {
+        if (!alert.Signature.Contains("TTL", StringComparison.OrdinalIgnoreCase)
+            && !alert.Signature.Contains("dns_ttl", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var marker = alert.Evidence.IndexOf("DNS:", StringComparison.OrdinalIgnoreCase);
+
+        if (marker < 0)
+        {
+            return false;
+        }
+
+        var domain = alert.Evidence[(marker + 4)..]
+            .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault();
+
+        if (string.IsNullOrWhiteSpace(domain))
+        {
+            return false;
+        }
+
+        // 没有 TTL 数据（例如 Npcap 未运行）时不擅自隐藏告警。
+        return DnsTtlTracker.IsKnown(domain)
+               && !DnsTtlTracker.IsSuspicious(domain);
+    }
+
     private static void OnAlert(NetworkAlert alert)
     {
         // 6.0.4：已信任的局域网设备不进入反网络攻击。
         if (LanHost.IsTrustedAddress(alert.RemoteAddress))
+        {
+            return;
+        }
+
+        // 6.5.0：短 TTL 的逐条告警只在“TTL 抖动 + IP 跳变”时保留；
+        // 普通 CDN/微软域名的短 TTL 由 DnsTtlTracker 聚合成指标。
+        if (ShouldSuppressDnsTtlAlert(alert))
         {
             return;
         }
@@ -556,7 +593,7 @@ internal static class NetworkDetectionHost
             _state.AlertStatuses[alert.Id] = "new";
 
             ProgramProfileHost.Observe(
-                alert, ProcessAttribution.Resolve(alert.Pid));
+                alert, ProcessAttribution.Resolve(alert.Pid, alert.TimeUtc));
 
             if (_alerts.Count > MaxAlerts)
             {
@@ -733,7 +770,7 @@ internal static class NetworkDetectionHost
             _ => 0,
         };
 
-        var attribution = ProcessAttribution.Resolve(alert.Pid);
+        var attribution = ProcessAttribution.Resolve(alert.Pid, alert.TimeUtc);
         score += attribution.Exact ? 15 : string.IsNullOrEmpty(attribution.Path) ? -10 : 5;
 
         return Math.Clamp(score, 0, 100);

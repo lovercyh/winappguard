@@ -55,6 +55,42 @@ public sealed class ThreatFoxIocStoreTests
     }
 
     [Fact]
+    public void FailedReloadKeepsPreviousEntries()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"wag-ioc-reload-{Guid.NewGuid():N}.csv");
+
+        try
+        {
+            File.WriteAllText(path, string.Join('\n', new[]
+            {
+                "# ThreatFox IOCs",
+                "\"2026-11-28 13:05:07\", \"2001\", \"203.0.113.20:443\", \"ip:port\", \"botnet_cc\", \"win.test\", \"None\", \"Test\", \"\", \"100\", \"True\", \"None\", \"test\", \"1\", \"tester\"",
+                string.Empty,
+            }));
+
+            Assert.True(ThreatFoxIocStore.Load(path, 75));
+
+            var before = ThreatFoxIocStore.Snapshot();
+            Assert.True(before.Loaded);
+            Assert.Equal(1, before.IpCount);
+
+            File.WriteAllText(path, "not,a,valid,threatfox,csv");
+
+            Assert.False(ThreatFoxIocStore.Load(path, 75));
+
+            var after = ThreatFoxIocStore.Snapshot();
+            Assert.True(after.Loaded);
+            Assert.Equal(1, after.IpCount);
+            Assert.False(string.IsNullOrWhiteSpace(after.LastError));
+        }
+        finally
+        {
+            ThreatFoxIocStore.Unload();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ParsesAndMatchesOnlyAtOrAboveConfidence()
     {
         var path = Path.Combine(Path.GetTempPath(), $"wag-ioc-{Guid.NewGuid():N}.csv");

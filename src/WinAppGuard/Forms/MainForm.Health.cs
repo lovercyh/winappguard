@@ -24,7 +24,7 @@ public sealed partial class MainForm
         {
             AutoSize = false,
             Dock = DockStyle.Top,
-            Height = 132,
+            Height = 250,
             Font = new Font(Font, FontStyle.Regular),
             Text = Localizer.T("进程 ETW：状态未知"),
         };
@@ -60,11 +60,11 @@ public sealed partial class MainForm
             ? Localizer.T("进程 ETW：服务未返回状态")
             : Localizer.IsEnglish
                 ? $"Process ETW: {(etw.Running ? "running" : "fallback polling")}\n"
-                  + $"table={etw.TableEntries}, events={etw.EventsSeen}, parseFailures={etw.ParseFailures}\n"
+                  + $"table={etw.TableEntries}, evictions={etw.TableEvictions}, events={etw.EventsSeen}, parseFailures={etw.ParseFailures}\n"
                   + $"lastEvent={etw.LastEventUtc?.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
                   + (string.IsNullOrWhiteSpace(etw.LastError) ? string.Empty : $"\nlastError={etw.LastError}")
                 : $"进程 ETW：{(etw.Running ? "运行中" : "已降级为轮询归因")}\n"
-                  + $"进程表 {etw.TableEntries} 条，事件 {etw.EventsSeen}，解析失败 {etw.ParseFailures}，LOLBin {etw.LolbinMatches}，重启尝试 {etw.RestartAttempts}\n"
+                  + $"进程表 {etw.TableEntries} 条，强制淘汰 {etw.TableEvictions}，事件 {etw.EventsSeen}，解析失败 {etw.ParseFailures}，LOLBin {etw.LolbinMatches}，重启尝试 {etw.RestartAttempts}\n"
                   + $"最近事件：{etw.LastEventUtc?.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
                   + (etw.NextRetryUtc is { } next ? $"；下次重试：{next.ToLocalTime():HH:mm:ss}" : string.Empty)
                   + (string.IsNullOrWhiteSpace(etw.LastError) ? string.Empty : $"\n最近错误：{etw.LastError}");
@@ -84,14 +84,48 @@ public sealed partial class MainForm
                       : $"；最近 {dnsBypass.LastRemote} {dnsBypass.LastUtc?.ToLocalTime():HH:mm:ss}"));
         }
 
+        if (status.DnsTtlDomains > 0)
+        {
+            _etwHealthLabel.Text += "\n" + (Localizer.IsEnglish
+                ? $"DNS TTL: {status.DnsTtlDomains} domains, {status.DnsTtlShortDomains} short, {status.DnsTtlSuspiciousDomains} suspicious"
+                : $"DNS TTL：{status.DnsTtlDomains} 个域名，短 TTL {status.DnsTtlShortDomains}，可疑 {status.DnsTtlSuspiciousDomains}");
+        }
+
         var ioc = status.Ioc;
         if (ioc is not null)
         {
-            _etwHealthLabel.Text += "\n" + (Localizer.IsEnglish
+            var iocText = Localizer.IsEnglish
                 ? $"ThreatFox IOC: {(ioc.Loaded ? $"{ioc.Count} entries" : "not loaded")} " +
-                  $"(>= {ioc.MinConfidence}%), matches={ioc.Matches}"
+                  $"(>= {ioc.MinConfidence}%), matches={ioc.Matches}, badLines={ioc.BadLines}"
                 : $"ThreatFox IOC：{(ioc.Loaded ? $"{ioc.Count} 条" : "未加载")}" +
-                  $"（≥ {ioc.MinConfidence}%），命中 {ioc.Matches} 次");
+                  $"（≥ {ioc.MinConfidence}%），命中 {ioc.Matches} 次，坏行 {ioc.BadLines}";
+
+            if (!string.IsNullOrWhiteSpace(ioc.LastError))
+            {
+                iocText += Localizer.IsEnglish
+                    ? $"\nlastError={ioc.LastError}"
+                    : $"\n最近错误：{ioc.LastError}";
+            }
+
+            if (ioc.DatasetIpCount > 0 || ioc.DatasetDomainCount > 0)
+            {
+                iocText += Localizer.IsEnglish
+                    ? $"\ndataset: {ioc.DatasetIpCount} IPs / {ioc.DatasetDomainCount} domains, " +
+                      $"min {ioc.DatasetMinConfidence}%, generated {ioc.DatasetGeneratedUtc:yyyy-MM-dd}"
+                    : $"\ndataset：{ioc.DatasetIpCount} IP / {ioc.DatasetDomainCount} 域名，" +
+                      $"最低 {ioc.DatasetMinConfidence}%，生成于 {ioc.DatasetGeneratedUtc:yyyy-MM-dd}";
+            }
+
+            _etwHealthLabel.Text += "\n" + iocText;
+        }
+
+        if (status.AuditMigrationDone || status.AuditMigrationBadRows > 0 || status.AuditBackupPending)
+        {
+            var auditText = Localizer.IsEnglish
+                ? $"Audit migration: done={status.AuditMigrationDone}, badRows={status.AuditMigrationBadRows}, backupPending={status.AuditBackupPending}"
+                : $"审计迁移：完成={status.AuditMigrationDone}，坏行={status.AuditMigrationBadRows}，备份待处理={status.AuditBackupPending}";
+
+            _etwHealthLabel.Text += "\n" + auditText;
         }
 
         var modules = status.Modules;

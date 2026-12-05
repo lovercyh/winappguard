@@ -47,6 +47,22 @@ internal static class AuditHost
         }
     }
 
+    /// <summary>6.5.0：迁移坏行/备份状态，供健康度页显示。</summary>
+    internal static (bool Migrated, int BadRows, bool BackupPending, DateTime? MigratedUtc) MigrationState
+    {
+        get
+        {
+            try
+            {
+                return HistoryDatabase.Shared.GetAuditMigrationState();
+            }
+            catch (Exception)
+            {
+                return (false, 0, false, null);
+            }
+        }
+    }
+
     internal static AuditSettings Snapshot()
     {
         lock (Gate)
@@ -163,15 +179,24 @@ internal static class AuditHost
     {
         try
         {
-            var imported = HistoryDatabase.Shared.MigrateAuditJsonl(
+            var result = HistoryDatabase.Shared.MigrateAuditJsonl(
                 ServicePaths.AuditDirectory,
                 MigrationBackupDirectory);
 
-            if (imported > 0)
+            if (result.Imported > 0 || result.BadRows > 0)
             {
                 ServiceLog.Operation(
                     "WAG-AUDIT-012",
-                    $"Migrated {imported} legacy JSONL audit events into SQLite.");
+                    $"Migrated {result.Imported} legacy JSONL audit events into SQLite " +
+                    $"(bad rows {result.BadRows}, backup failures {result.BackupFailures}).");
+            }
+
+            if (result.BackupFailures > 0)
+            {
+                ServiceLog.Warning(
+                    "WAG-AUDIT-014",
+                    $"{result.BackupFailures} legacy audit files remain in place because the backup move failed; " +
+                    "the database records are safe and can still be cleared.");
             }
 
             // 审计关闭时 AuditService 不会启动，这里也按当前保留期清一次。

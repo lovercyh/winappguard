@@ -10,12 +10,12 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.4.9**
+> **Current release: 6.5.0**
 >
-> - Audit, DNS and traffic totals now use local SQLite and remain readable offline when the service is stopped.
+> - Trusted devices, IOC reloads, process attribution and SQLite history are hardened; migration or corruption no longer drops data.
 > - Audit and DNS have independent retention settings: 1/3/7/30 days, or "up to 5000 rows".
-> - Traffic totals and the start time survive restarts; the 5-minute chart starts over after a service restart.
-> - The "Page help" button at the top right follows the current tab and shows only that page's features and usage.
+> - Traffic totals and the start time survive restarts and are never age-deleted; the 5-minute chart starts over after a service restart.
+> - A missing Npcap shows an install banner; the per-page Help button shows only the current page's features and usage.
 > - Display and recording only by default; Windows Firewall rules are not modified.
 
 [![License: GPL-2.0](https://img.shields.io/badge/License-GPL--2.0-blue.svg)](LICENSE)
@@ -43,6 +43,7 @@ WinAppGuard does not make you browse a program list. It shows the **connections 
 - **No packet payload, HTTPS body or URL storage**; traffic counts IP/TCP/UDP headers, DNS stores domain names only.
 - **No kernel driver, no automatic rule updates, no telemetry.**
 - IP ownership, certificate revocation, domain guessing, VirusTotal and abuse.ch reputation can be disabled independently; with all five off, the app makes no network requests.
+- Since 6.4, visible executables with no local reputation hit are queried automatically against abuse.ch (SHA256 only, at most 10 requests/min); Settings provides a master "automatic reputation queries" switch.
 - Requires Windows 10/11 x64 and Npcap 1.80+; HTTPS payloads are never visible.
 
 ## Install

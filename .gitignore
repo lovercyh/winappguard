@@ -2,6 +2,7 @@
 bin/
 obj/
 dist/
+dist-new/
 dist-tools/
 build/_publish/
 build/_publish_svc/
@@ -13,6 +14,10 @@ tools/_publish/
 # 自检工具运行时生成的报告（每次运行都会重新生成，没必要入库）
 WinAppGuard-自检报告.txt
 WinAppGuard-*.txt
+WinAppGuard-*.zip
+build/gen-ioc-pilot/
+build/gen-ioc-pilot-6m/
+build/gen-ioc-pilot-12m/
 
 # Release workflow 生成的发布说明（只在 CI 里产生）
 release-notes.md

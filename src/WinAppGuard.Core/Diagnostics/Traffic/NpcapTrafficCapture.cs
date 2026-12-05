@@ -60,6 +60,9 @@ public sealed class NpcapTrafficCapture : IDisposable
 
     public Action<TrafficPacket>? PacketObserved { get; set; }
 
+    /// <summary>6.5.0：解析到的 DNS UDP 响应（TTL / A/AAAA）；在抓包线程执行。</summary>
+    public Action<DnsResponseObservation>? DnsResponseObserved { get; set; }
+
     /// <summary>IP 分片的非首片：没有端口，交给聚合器记「未归属」。</summary>
     public Action<TrafficDirection, int>? FragmentObserved { get; set; }
 
@@ -691,6 +694,11 @@ public sealed class NpcapTrafficCapture : IDisposable
                         continue;
                     }
 
+                    if (parsed.Dns is { } dns)
+                    {
+                        DnsResponseObserved?.Invoke(dns);
+                    }
+
                     if (parsed.FragmentBytes > 0)
                     {
                         FragmentObserved?.Invoke(parsed.Direction, parsed.FragmentBytes * factor);
@@ -854,7 +862,8 @@ public sealed class NpcapTrafficCapture : IDisposable
     private readonly record struct ParsedPacket(
         TrafficPacket Packet,
         int FragmentBytes,
-        TrafficDirection Direction);
+        TrafficDirection Direction,
+        DnsResponseObservation? Dns = null);
 
     private bool TryParse(
         byte[] packet,
@@ -967,6 +976,16 @@ public sealed class NpcapTrafficCapture : IDisposable
             var destinationPort = BinaryPrimitives.ReadUInt16BigEndian(span[(headerOffset + 2)..]);
             var flowProtocol = protocol == 6 ? TrafficProtocol.Tcp : TrafficProtocol.Udp;
 
+            DnsResponseObservation? dns = null;
+
+            if (protocol == 17
+                && (sourcePort == 53 || destinationPort == 53)
+                && length >= headerOffset + 8)
+            {
+                DnsResponseParser.TryParse(
+                    span[(headerOffset + 8)..], DateTime.UtcNow, out dns);
+            }
+
             var local = inbound
                 ? TrafficEndpoint.FromIPv4(destination, destinationPort, flowProtocol)
                 : TrafficEndpoint.FromIPv4(source, sourcePort, flowProtocol);
@@ -990,7 +1009,8 @@ public sealed class NpcapTrafficCapture : IDisposable
                     flowProtocol,
                     payloadBytes),
                 0,
-                inbound ? TrafficDirection.Inbound : TrafficDirection.Outbound);
+                inbound ? TrafficDirection.Inbound : TrafficDirection.Outbound,
+                dns);
 
             return true;
         }
@@ -1072,6 +1092,15 @@ public sealed class NpcapTrafficCapture : IDisposable
             var destinationPort = BinaryPrimitives.ReadUInt16BigEndian(span[(cursor + 2)..]);
             var flowProtocol = nextHeader == 6 ? TrafficProtocol.Tcp : TrafficProtocol.Udp;
 
+            DnsResponseObservation? dns = null;
+
+            if (nextHeader == 17
+                && (sourcePort == 53 || destinationPort == 53))
+            {
+                DnsResponseParser.TryParse(
+                    span[(cursor + 8)..], DateTime.UtcNow, out dns);
+            }
+
             var local = inbound
                 ? TrafficEndpoint.FromIPv6(destination, destinationPort, flowProtocol)
                 : TrafficEndpoint.FromIPv6(source, sourcePort, flowProtocol);
@@ -1097,7 +1126,8 @@ public sealed class NpcapTrafficCapture : IDisposable
                     flowProtocol,
                     payloadLength),
                 0,
-                inbound ? TrafficDirection.Inbound : TrafficDirection.Outbound);
+                inbound ? TrafficDirection.Inbound : TrafficDirection.Outbound,
+                dns);
 
             return true;
         }

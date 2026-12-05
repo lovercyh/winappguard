@@ -1,5 +1,7 @@
 namespace WinAppGuard.Core.Diagnostics.Processes;
 
+using WinAppGuard.Core.Time;
+
 /// <summary>6.0：一个进程在 ETW 表中的生命周期记录。</summary>
 internal sealed class ProcessTraceEntry
 {
@@ -33,6 +35,15 @@ internal sealed class ProcessTable
 
     private readonly object _gate = new();
     private readonly Dictionary<int, List<ProcessTraceEntry>> _byPid = new();
+    private readonly IClock _clock;
+    private long _evicted;
+
+    internal ProcessTable(IClock? clock = null)
+    {
+        _clock = clock ?? SystemClock.Instance;
+    }
+
+    internal long EvictedCount => Interlocked.Read(ref _evicted);
 
     internal int Count
     {
@@ -207,7 +218,7 @@ internal sealed class ProcessTable
             return;
         }
 
-        var cutoff = DateTime.UtcNow.AddHours(-1);
+        var cutoff = _clock.UtcNow.AddHours(-1);
 
         foreach (var pid in _byPid.Keys.ToList())
         {
@@ -221,7 +232,36 @@ internal sealed class ProcessTable
 
             if (_byPid.Count <= MaxEntries)
             {
-                break;
+                return;
+            }
+        }
+
+        // 全是活跃 PID 时，旧逻辑会在这里停住。最后才按最旧的 StartUtc
+        // 强制淘汰，避免表无限增长；被淘汰的条目计入 EvictedCount，健康度可见。
+        var all = _byPid
+            .SelectMany(pair => pair.Value.Select(entry => (Pid: pair.Key, Entry: entry)))
+            .OrderBy(item => item.Entry.StartUtc)
+            .ToList();
+
+        if (all.Count == 0)
+        {
+            return;
+        }
+
+        var removeCount = Math.Max(1, Math.Min(all.Count, all.Count / 10));
+
+        foreach (var item in all.Take(removeCount))
+        {
+            if (_byPid.TryGetValue(item.Pid, out var list))
+            {
+                list.Remove(item.Entry);
+
+                if (list.Count == 0)
+                {
+                    _byPid.Remove(item.Pid);
+                }
+
+                Interlocked.Increment(ref _evicted);
             }
         }
     }

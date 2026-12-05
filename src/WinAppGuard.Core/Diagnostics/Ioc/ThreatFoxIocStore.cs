@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using WinAppGuard.Core.Diagnostics.Ids;
 
 namespace WinAppGuard.Core.Diagnostics.Ioc;
@@ -64,9 +65,11 @@ public static class ThreatFoxIocStore
 
     private static bool _loaded;
     private static bool _active;
+    private static int _badLines;
     private static int _minConfidence = 75;
     private static DateTime? _sourceUtc;
     private static string? _lastError;
+    private static DateTime? _lastAttemptUtc;
     private static long _matchCount;
     private static DateTime? _lastMatchUtc;
 
@@ -84,14 +87,18 @@ public static class ThreatFoxIocStore
     {
         minConfidence = NormalizeConfidence(minConfidence);
 
+        lock (Gate)
+        {
+            _lastAttemptUtc = DateTime.UtcNow;
+        }
+
         try
         {
             if (!File.Exists(path))
             {
                 lock (Gate)
                 {
-                    _active = false;
-                    _lastError = $"未找到 IOC 数据文件：{path}";
+                    RecordLoadFailureLocked($"未找到 IOC 数据文件：{path}");
                 }
 
                 return false;
@@ -106,6 +113,7 @@ public static class ThreatFoxIocStore
                 ["Unknown"] = 0,
             };
             DateTime? sourceUtc = null;
+            var badLines = 0;
 
             foreach (var line in File.ReadLines(path, Encoding.UTF8))
             {
@@ -124,6 +132,7 @@ public static class ThreatFoxIocStore
 
                 if (fields.Count < 10)
                 {
+                    badLines++;
                     continue;
                 }
 
@@ -211,8 +220,16 @@ public static class ThreatFoxIocStore
                 }
             }
 
+            var loaded = ip.Count + domain.Count + hash.Count > 0;
+
             lock (Gate)
             {
+                if (!loaded)
+                {
+                    RecordLoadFailureLocked("IOC 文件没有可用条目。");
+                    return false;
+                }
+
                 _ip = ip;
                 _domain = domain;
                 _hash = hash;
@@ -220,23 +237,23 @@ public static class ThreatFoxIocStore
                 _malwareIndex = malwareIndex;
                 _minConfidence = minConfidence;
                 _sourceUtc = sourceUtc;
-                _loaded = ip.Count + domain.Count + hash.Count > 0;
-                _active = _loaded;
-                _lastError = _loaded ? null : "IOC 文件没有可用条目。";
+                _loaded = true;
+                _active = true;
+                _lastError = null;
+                _badLines = badLines;
                 Pending.Clear();
                 Cooldown.Clear();
                 _matchCount = 0;
                 _lastMatchUtc = null;
             }
 
-            return _loaded;
+            return true;
         }
         catch (Exception ex)
         {
             lock (Gate)
             {
-                _active = false;
-                _lastError = $"加载 IOC 失败：{ex.Message}";
+                RecordLoadFailureLocked($"加载 IOC 失败：{ex.Message}");
             }
 
             return false;
@@ -253,7 +270,9 @@ public static class ThreatFoxIocStore
             _hash = new Dictionary<string, Entry>(StringComparer.Ordinal);
             _loaded = false;
             _active = false;
+            _badLines = 0;
             _lastError = null;
+            _lastAttemptUtc = null;
             Pending.Clear();
             Cooldown.Clear();
         }
@@ -377,11 +396,24 @@ public static class ThreatFoxIocStore
                 _domain.Count,
                 _hash.Count,
                 _matchCount,
-                _lastMatchUtc);
+                _lastMatchUtc,
+                _badLines,
+                _lastAttemptUtc);
         }
     }
 
     // ---------------- 内部 ----------------
+
+    private static void RecordLoadFailureLocked(string error)
+    {
+        _lastError = error;
+
+        // 首次加载失败才把库标为不可用；已有旧库时继续用旧库。
+        if (!_loaded)
+        {
+            _active = false;
+        }
+    }
 
     private static bool TryMatchDomainLocked(string name, out Entry entry)
     {
@@ -722,75 +754,39 @@ public static class ThreatFoxIocStore
     /// <summary>
     /// 硬白名单：操作系统更新、证书吊销、遥测等基础设施。
     /// 命中这些域名时不告警，避免把正常系统行为当成 C2。
+    ///
+    /// 6.5.0：唯一来源是 third_party/threatfox/allowlist.json（嵌入资源），
+    /// 生成脚本读取同一份文件，避免 C# 与 PowerShell 两套列表漂移。
     /// </summary>
-    private static readonly string[] AllowlistedSuffixes =
+    private static readonly string[] AllowlistedSuffixes = LoadAllowlist();
+
+    private static string[] LoadAllowlist()
     {
-        "microsoft.com",
-        "windows.com",
-        "windowsupdate.com",
-        "microsoftonline.com",
-        "msedge.net",
-        "azureedge.net",
-        "live.com",
-        "msn.com",
-        "bing.com",
-        "office.com",
-        "office365.com",
-        "sharepoint.com",
-        "apple.com",
-        "icloud.com",
-        "mzstatic.com",
-        "google.com",
-        "gstatic.com",
-        "googleapis.com",
-        "gvt1.com",
-        "gvt2.com",
-        "mozilla.org",
-        "mozilla.net",
-        "digicert.com",
-        "letsencrypt.org",
-        "globalsign.com",
-        "sectigo.com",
-        "verisign.com",
-        "symantec.com",
-        "adobe.com",
-        "java.com",
-        // 共享平台：URL 型 IOC 只代表某个路径，不能把整个主机当成恶意域名。
-        // 与 tools/threatfox/generate-datasets.ps1 的 allowlist 保持一致。
-        "github.com",
-        "githubusercontent.com",
-        "github.io",
-        "gitlab.com",
-        "bitbucket.org",
-        "gitee.com",
-        "sourceforge.net",
-        "jsdelivr.net",
-        "unpkg.com",
-        "npmjs.com",
-        "pypi.org",
-        "pythonhosted.org",
-        "nuget.org",
-        "crates.io",
-        "docker.io",
-        "ghcr.io",
-        "t.me",
-        "telegram.me",
-        "telegram.org",
-        "pastebin.com",
-        "discord.com",
-        "discordapp.com",
-        "discord.gg",
-        "steamcommunity.com",
-        "steampowered.com",
-        "steamstatic.com",
-        "dropbox.com",
-        "dropboxusercontent.com",
-        "mediafire.com",
-        "mega.nz",
-        "1drv.ms",
-        "bit.ly",
-        "tinyurl.com",
-    };
+        try
+        {
+            using var stream = typeof(ThreatFoxIocStore).Assembly
+                .GetManifestResourceStream("WinAppGuard.Core.IocAllowlist.json");
+
+            if (stream is null)
+            {
+                return Array.Empty<string>();
+            }
+
+            using var document = JsonDocument.Parse(stream);
+
+            return document.RootElement
+                .EnumerateArray()
+                .Select(item => item.GetString())
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item!.Trim().ToLowerInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception)
+        {
+            return Array.Empty<string>();
+        }
+    }
 
     private static bool IsAllowlisted(string domain)
     {
@@ -819,7 +815,9 @@ public sealed record IocSnapshot(
     int DomainCount,
     int HashCount,
     long MatchCount,
-    DateTime? LastMatchUtc)
+    DateTime? LastMatchUtc,
+    int BadLines,
+    DateTime? LastAttemptUtc)
 {
     public int TotalCount => IpCount + DomainCount + HashCount;
 }

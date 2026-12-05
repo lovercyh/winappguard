@@ -253,6 +253,50 @@ public sealed class HistoryDatabaseTests
     }
 
     [Fact]
+    public void TrafficUpsertKeepsProgramsMissingFromLaterSnapshot()
+    {
+        var path = TempDatabasePath();
+        var started = new DateTime(2026, 12, 3, 9, 0, 0, DateTimeKind.Utc);
+
+        try
+        {
+            using var database = new HistoryDatabase(path);
+
+            database.SaveTraffic(new[]
+            {
+                new TrafficProgramSnapshot
+                {
+                    Key = "c:\\a.exe",
+                    Name = "a.exe",
+                    TcpBytesIn = 10,
+                    LastSeenUtc = started,
+                },
+            }, started);
+
+            database.SaveTraffic(new[]
+            {
+                new TrafficProgramSnapshot
+                {
+                    Key = "c:\\b.exe",
+                    Name = "b.exe",
+                    TcpBytesIn = 20,
+                    LastSeenUtc = started.AddMinutes(1),
+                },
+            }, started);
+
+            var (programs, _) = database.LoadTraffic();
+
+            Assert.Equal(2, programs.Count);
+            Assert.Contains(programs, program => program.Key == "c:\\a.exe" && program.TcpBytesIn == 10);
+            Assert.Contains(programs, program => program.Key == "c:\\b.exe" && program.TcpBytesIn == 20);
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
+
+    [Fact]
     public void LegacyJsonlIsMigratedOnce()
     {
         var directory = Path.Combine(
@@ -278,9 +322,14 @@ public sealed class HistoryDatabaseTests
 
             using (var database = new HistoryDatabase(databasePath))
             {
-                Assert.Equal(2, database.MigrateAuditJsonl(auditDirectory, backupDirectory));
+                var first = database.MigrateAuditJsonl(auditDirectory, backupDirectory);
+                Assert.Equal(2, first.Imported);
+                Assert.Equal(1, first.BadRows);
+                Assert.Equal(0, first.BackupFailures);
                 Assert.Equal(2, database.AuditCount);
-                Assert.Equal(0, database.MigrateAuditJsonl(auditDirectory, backupDirectory));
+
+                var second = database.MigrateAuditJsonl(auditDirectory, backupDirectory);
+                Assert.Equal(0, second.Imported);
                 Assert.Equal(2, database.AuditCount);
             }
 

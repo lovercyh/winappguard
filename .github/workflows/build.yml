@@ -35,6 +35,10 @@ jobs:
       - name: 架构测试
         run: dotnet test tests/WinAppGuard.Architecture.Tests/WinAppGuard.Architecture.Tests.csproj -c Debug --no-build --nologo
 
+      - name: 校验 ThreatFox dataset
+        shell: pwsh
+        run: ./tools/threatfox/verify.ps1
+
       # ⚠️ 这一步刻意**不加** --no-restore，也不能只靠上面那次 restore。
       #
       # 原因：WinAppGuard.csproj 里的 RuntimeIdentifier（win-x64）写在
@@ -46,6 +50,17 @@ jobs:
       # 加上 -c Release 让 dotnet build 自己按 Release 配置重新还原一次，问题就没了。
       - name: 构建（Release）
         run: dotnet build WinAppGuard.sln -c Release -warnaserror
+
+      - name: 校验版本提交号
+        shell: pwsh
+        run: |
+          $exe = 'src\WinAppGuard\bin\Release\net10.0-windows\win-x64\WinAppGuard.exe'
+          $product = (Get-Item $exe).VersionInfo.ProductVersion
+          $sha = git rev-parse --short HEAD
+          if ($product -notmatch [regex]::Escape("+$sha")) {
+            throw "ProductVersion 未包含当前提交 $sha：$product"
+          }
+          Write-Host "OK：ProductVersion=$product"
 
       - name: 构建自检工具
         run: dotnet build tools/SelfCheck/SelfCheck.csproj -c Debug -warnaserror

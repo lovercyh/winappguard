@@ -21,14 +21,14 @@ public sealed record LanScanDevice(
 /// 6.0.4：局域网设备扫描。
 ///
 /// 只做用户主动触发的一次性探测：
-///   - 用 SendARP 扫本机所在 /24（不跨网段、不扫公网）；
+///   - 用 SendARP 扫本机所在网段（按实际掩码，单次最多 1024 台，不扫公网）；
 ///   - 名字来源依次为 SSDP/UPnP、NetBIOS、mDNS、反向 DNS；
 ///   - 厂商来自随包 OUI 表，不联网查询。
 /// 不抓包、不落库，结果由调用方决定是否持久化。
 /// </summary>
 public static class LanDeviceScanner
 {
-    private const int MaxHosts = 254;
+    private const int MaxHosts = 1024;
 
     public static async Task<List<LanScanDevice>> ScanAsync(
         IReadOnlyList<LanScanAdapter> adapters,
@@ -121,16 +121,29 @@ public static class LanDeviceScanner
 
     private static IEnumerable<IPAddress> EnumerateHosts(IPAddress address, IPAddress mask)
     {
-        if (address.AddressFamily != AddressFamily.InterNetwork)
+        if (address.AddressFamily != AddressFamily.InterNetwork
+            || mask.AddressFamily != AddressFamily.InterNetwork)
         {
             yield break;
         }
 
-        // 最多扫本机所在的 /24：企业 /16 也不会一次扫 6 万台。
         var ip = ToUInt(address);
-        var network = ip & 0xFFFFFF00;
+        var maskValue = ToUInt(mask);
+        var network = ip & maskValue;
+
+        // /24 及更小的网段按实际主机数扫；大于 /24 的网段最多扫 1024 台，
+        // 避免企业 /16 或误配掩码导致一次扫描 6 万台主机。
+        var broadcast = network | ~maskValue;
+        var hostCount = broadcast > network ? broadcast - network - 1 : 0;
+        var limit = Math.Min(hostCount, (uint)MaxHosts);
+
+        if (limit == 0)
+        {
+            yield break;
+        }
+
         var start = network + 1;
-        var end = network + MaxHosts;
+        var end = start + limit - 1;
 
         for (var value = start; value <= end; value++)
         {

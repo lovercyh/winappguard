@@ -1207,6 +1207,18 @@ public sealed class ServiceStatus
     /// <summary>本次服务运行以来写入的记录条数。</summary>
     public int AuditEventsWritten { get; set; }
 
+    /// <summary>6.5.0：旧 JSONL 迁移是否完成。</summary>
+    public bool AuditMigrationDone { get; set; }
+
+    /// <summary>6.5.0：迁移时跳过的坏行数。</summary>
+    public int AuditMigrationBadRows { get; set; }
+
+    /// <summary>6.5.0：旧 JSONL 备份目录仍有文件未移动。</summary>
+    public bool AuditBackupPending { get; set; }
+
+    /// <summary>6.5.0：迁移完成时间（UTC）。</summary>
+    public DateTime? AuditMigratedUtc { get; set; }
+
     // ---- 3.0-c：篡改防护 ----
 
     /// <summary>本次服务运行以来自动重建的规则条数（外部删除导致）。</summary>
@@ -1258,6 +1270,13 @@ public sealed class ServiceStatus
     /// <summary>6.0：DNS 绕过检测。</summary>
     public DnsBypassStatusDto? DnsBypass { get; set; }
 
+    /// <summary>6.5.0：最近观察到的 DNS TTL 聚合。</summary>
+    public int DnsTtlDomains { get; set; }
+
+    public int DnsTtlShortDomains { get; set; }
+
+    public int DnsTtlSuspiciousDomains { get; set; }
+
     /// <summary>6.0：ThreatFox 本地 IOC 库状态。</summary>
     public IocStatusDto? Ioc { get; set; }
 }
@@ -1276,6 +1295,18 @@ public sealed class IocStatusDto
     public DateTime? SourceUtc { get; set; }
 
     public long Matches { get; set; }
+
+    public int BadLines { get; set; }
+
+    public DateTime? LastAttemptUtc { get; set; }
+
+    public DateTime? DatasetGeneratedUtc { get; set; }
+
+    public int DatasetIpCount { get; set; }
+
+    public int DatasetDomainCount { get; set; }
+
+    public int DatasetMinConfidence { get; set; }
 
     public string? LastError { get; set; }
 }
@@ -1320,6 +1351,8 @@ public sealed class ProcessEtwStatusDto
     public bool Fallback { get; set; }
 
     public int TableEntries { get; set; }
+
+    public long TableEvictions { get; set; }
 
     public long EventsSeen { get; set; }
 

@@ -9,6 +9,11 @@ using WinAppGuard.Core.Diagnostics.Traffic;
 
 namespace WinAppGuard.Core.Storage;
 
+internal sealed record AuditMigrationResult(int Imported, int BadRows, int BackupFailures)
+{
+    internal static readonly AuditMigrationResult Empty = new(0, 0, 0);
+}
+
 /// <summary>
 /// 6.4.8：服务与界面共用的历史数据库（审计 / DNS / 流量累计）。
 ///
@@ -187,11 +192,11 @@ internal sealed class HistoryDatabase : IDisposable
     /// 中途失败会整体回滚，不会出现“导入一半、下次又从头导入”的重复记录。
     /// 成功后把旧文件移到备份目录（不删除），由用户手动清空记录时一并清理。
     /// </summary>
-    internal int MigrateAuditJsonl(string auditDirectory, string? backupDirectory)
+    internal AuditMigrationResult MigrateAuditJsonl(string auditDirectory, string? backupDirectory)
     {
         if (_readOnly)
         {
-            return 0;
+            return AuditMigrationResult.Empty;
         }
 
         lock (_gate)
@@ -202,7 +207,7 @@ internal sealed class HistoryDatabase : IDisposable
 
                 if (check.ExecuteScalar() is string value && value == "1")
                 {
-                    return 0;
+                    return AuditMigrationResult.Empty;
                 }
             }
 
@@ -213,6 +218,7 @@ internal sealed class HistoryDatabase : IDisposable
                 : new List<string>();
 
             var imported = 0;
+            var badRows = 0;
 
             using (var transaction = _connection!.BeginTransaction())
             {
@@ -239,6 +245,7 @@ internal sealed class HistoryDatabase : IDisposable
 
                                 if (parsed is null)
                                 {
+                                    badRows++;
                                     continue;
                                 }
 
@@ -255,6 +262,7 @@ internal sealed class HistoryDatabase : IDisposable
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
                             // 单个旧文件坏掉不影响其它文件；坏文件仍然留在原处供人工检查。
+                            badRows++;
                         }
                     }
                 }
@@ -263,12 +271,21 @@ internal sealed class HistoryDatabase : IDisposable
                 {
                     marker.Transaction = transaction;
                     marker.CommandText =
-                        "INSERT OR REPLACE INTO meta(key, value) VALUES ('audit_jsonl_migrated', '1');";
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES " +
+                        "('audit_jsonl_migrated', '1'), " +
+                        "('audit_bad_rows', @bad), " +
+                        "('audit_migrated_utc', @now), " +
+                        "('audit_backup_pending', '0');";
+                    marker.Parameters.AddWithValue("@bad", badRows);
+                    marker.Parameters.AddWithValue(
+                        "@now", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
                     marker.ExecuteNonQuery();
                 }
 
                 transaction.Commit();
             }
+
+            var backupFailures = 0;
 
             if (!string.IsNullOrEmpty(backupDirectory) && files.Count > 0)
             {
@@ -288,16 +305,67 @@ internal sealed class HistoryDatabase : IDisposable
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
                             // 移不走就留在原地：已经导入过，标记会阻止重复导入。
+                            backupFailures++;
                         }
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     // 备份目录建不了也不影响数据库里的记录。
+                    backupFailures += files.Count;
                 }
             }
 
-            return imported;
+            if (backupFailures > 0)
+            {
+                using var meta = CreateCommandLocked();
+                meta.CommandText =
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES ('audit_backup_pending', '1');";
+                meta.ExecuteNonQuery();
+            }
+
+            return new AuditMigrationResult(imported, badRows, backupFailures);
+        }
+    }
+
+    /// <summary>
+    /// 6.5.0：审计迁移健康状态；供健康度页显示坏行数和备份失败。
+    /// </summary>
+    internal (bool Migrated, int BadRows, bool BackupPending, DateTime? MigratedUtc) GetAuditMigrationState()
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText =
+                "SELECT key, value FROM meta WHERE key IN " +
+                "('audit_jsonl_migrated', 'audit_bad_rows', 'audit_backup_pending', 'audit_migrated_utc');";
+
+            var values = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    values[reader.GetString(0)] = reader.GetString(1);
+                }
+            }
+
+            var migrated = values.TryGetValue("audit_jsonl_migrated", out var migratedValue)
+                           && migratedValue == "1";
+
+            var badRows = values.TryGetValue("audit_bad_rows", out var badValue)
+                          && int.TryParse(badValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedBad)
+                ? parsedBad
+                : 0;
+
+            var backupPending = values.TryGetValue("audit_backup_pending", out var backupValue)
+                                && backupValue == "1";
+
+            DateTime? migratedUtc = values.TryGetValue("audit_migrated_utc", out var migratedTime)
+                ? ParseTime(migratedTime)
+                : null;
+
+            return (migrated, badRows, backupPending, migratedUtc);
         }
     }
 
@@ -504,13 +572,6 @@ internal sealed class HistoryDatabase : IDisposable
         {
             using var transaction = _connection!.BeginTransaction();
 
-            using (var clear = _connection.CreateCommand())
-            {
-                clear.Transaction = transaction;
-                clear.CommandText = "DELETE FROM traffic_programs;";
-                clear.ExecuteNonQuery();
-            }
-
             using (var insert = _connection.CreateCommand())
             {
                 insert.Transaction = transaction;
@@ -521,7 +582,21 @@ internal sealed class HistoryDatabase : IDisposable
                     "packets_in, packets_out, last_seen_utc) " +
                     "VALUES (@key, @name, @path, @known, @pid, " +
                     "@tcpIn, @tcpOut, @udpIn, @udpOut, @otherIn, @otherOut, " +
-                    "@packetsIn, @packetsOut, @lastSeen);";
+                    "@packetsIn, @packetsOut, @lastSeen) " +
+                    "ON CONFLICT(key) DO UPDATE SET " +
+                    "  name = excluded.name," +
+                    "  path = excluded.path," +
+                    "  is_path_known = excluded.is_path_known," +
+                    "  pid = excluded.pid," +
+                    "  tcp_in = excluded.tcp_in," +
+                    "  tcp_out = excluded.tcp_out," +
+                    "  udp_in = excluded.udp_in," +
+                    "  udp_out = excluded.udp_out," +
+                    "  other_in = excluded.other_in," +
+                    "  other_out = excluded.other_out," +
+                    "  packets_in = excluded.packets_in," +
+                    "  packets_out = excluded.packets_out," +
+                    "  last_seen_utc = excluded.last_seen_utc;";
 
                 var pKey = insert.Parameters.Add("@key", SqliteType.Text);
                 var pName = insert.Parameters.Add("@name", SqliteType.Text);

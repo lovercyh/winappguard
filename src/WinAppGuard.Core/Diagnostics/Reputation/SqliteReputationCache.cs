@@ -17,6 +17,7 @@ public sealed class SqliteReputationCache : IReputationCache
     private readonly string _path;
     private bool _available;
     private int _writes;
+    private int _count;
     private int _errorLogged;
 
     public SqliteReputationCache(string? path = null)
@@ -57,17 +58,7 @@ public sealed class SqliteReputationCache : IReputationCache
                     return 0;
                 }
 
-                try
-                {
-                    using var connection = Open();
-                    using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT COUNT(*) FROM file_reputation;";
-                    return Convert.ToInt32(command.ExecuteScalar());
-                }
-                catch (Exception)
-                {
-                    return 0;
-                }
+                return _count;
             }
         }
     }
@@ -158,6 +149,18 @@ public sealed class SqliteReputationCache : IReputationCache
             try
             {
                 using var connection = Open();
+
+                var existed = false;
+
+                using (var exists = connection.CreateCommand())
+                {
+                    exists.CommandText =
+                        "SELECT 1 FROM file_reputation WHERE sha256 = @sha256 AND provider = @provider LIMIT 1;";
+                    exists.Parameters.AddWithValue("@sha256", sha256.Trim().ToLowerInvariant());
+                    exists.Parameters.AddWithValue("@provider", provider.Trim().ToLowerInvariant());
+                    existed = exists.ExecuteScalar() is not null;
+                }
+
                 using var command = connection.CreateCommand();
                 command.CommandText =
                     "INSERT OR REPLACE INTO file_reputation " +
@@ -169,6 +172,11 @@ public sealed class SqliteReputationCache : IReputationCache
                 command.Parameters.AddWithValue("@checked", checkedUtc.ToUniversalTime().ToString("O"));
                 command.Parameters.AddWithValue("@expires", expiresUtc.ToUniversalTime().ToString("O"));
                 command.ExecuteNonQuery();
+
+                if (!existed)
+                {
+                    _count++;
+                }
 
                 if (++_writes % 64 == 0)
                 {
@@ -206,7 +214,8 @@ public sealed class SqliteReputationCache : IReputationCache
                     command.Parameters.AddWithValue("@provider", provider.Trim().ToLowerInvariant());
                 }
 
-                command.ExecuteNonQuery();
+                var deleted = command.ExecuteNonQuery();
+                _count = Math.Max(0, _count - deleted);
             }
             catch (Exception ex)
             {
@@ -230,7 +239,9 @@ public sealed class SqliteReputationCache : IReputationCache
                 using var command = connection.CreateCommand();
                 command.CommandText = "DELETE FROM file_reputation WHERE expires_utc <= @now;";
                 command.Parameters.AddWithValue("@now", nowUtc.ToUniversalTime().ToString("O"));
-                return command.ExecuteNonQuery();
+                var deleted = command.ExecuteNonQuery();
+                _count = Math.Max(0, _count - deleted);
+                return deleted;
             }
             catch (Exception ex)
             {
@@ -258,6 +269,10 @@ public sealed class SqliteReputationCache : IReputationCache
             "CREATE INDEX IF NOT EXISTS ix_file_reputation_expires " +
             "ON file_reputation (expires_utc);";
         command.ExecuteNonQuery();
+
+        using var count = connection.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM file_reputation;";
+        _count = Convert.ToInt32(count.ExecuteScalar());
     }
 
     private SqliteConnection Open()
@@ -284,7 +299,8 @@ public sealed class SqliteReputationCache : IReputationCache
                 "DELETE FROM file_reputation WHERE sha256 = @sha256 AND provider = @provider;";
             command.Parameters.AddWithValue("@sha256", sha256.Trim().ToLowerInvariant());
             command.Parameters.AddWithValue("@provider", provider.Trim().ToLowerInvariant());
-            command.ExecuteNonQuery();
+            var deleted = command.ExecuteNonQuery();
+            _count = Math.Max(0, _count - deleted);
         }
         catch (Exception)
         {
@@ -296,10 +312,7 @@ public sealed class SqliteReputationCache : IReputationCache
     {
         try
         {
-            using var countCommand = connection.CreateCommand();
-            countCommand.CommandText = "SELECT COUNT(*) FROM file_reputation;";
-            var count = Convert.ToInt32(countCommand.ExecuteScalar());
-            var excess = count - MaxEntries;
+            var excess = _count - MaxEntries;
 
             if (excess <= 0)
             {
@@ -313,6 +326,7 @@ public sealed class SqliteReputationCache : IReputationCache
                 ");";
             deleteCommand.Parameters.AddWithValue("@excess", excess);
             deleteCommand.ExecuteNonQuery();
+            _count = Math.Max(0, _count - excess);
         }
         catch (Exception)
         {

@@ -20,6 +20,7 @@ public sealed class LanAnalyzer
     private static readonly TimeSpan GratuitousWindow = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ServerWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan BlockTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan TrustedIpFreshness = TimeSpan.FromMinutes(30);
 
     private readonly object _gate = new();
     private readonly LanState _state;
@@ -347,8 +348,11 @@ public sealed class LanAnalyzer
                 return true;
             }
 
+            var cutoff = DateTime.UtcNow - TrustedIpFreshness;
+
             return _state.Devices.Any(device =>
-                string.Equals(device.Ip, address, StringComparison.OrdinalIgnoreCase)
+                device.LastSeenUtc >= cutoff
+                && string.Equals(device.Ip, address, StringComparison.OrdinalIgnoreCase)
                 && _state.TrustedDevices.Contains(device.Mac, StringComparer.OrdinalIgnoreCase));
         }
     }

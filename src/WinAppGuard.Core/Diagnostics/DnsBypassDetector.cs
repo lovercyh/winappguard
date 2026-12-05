@@ -34,7 +34,7 @@ internal static class DnsBypassDetector
             return;
         }
 
-        if (flow.RemotePort == 53 && IsSystemDns(flow.RemoteAddress))
+        if (IsSystemDns(flow.RemoteAddress))
         {
             return;
         }
@@ -55,7 +55,7 @@ internal static class DnsBypassDetector
         }
     }
 
-    private static bool IsSystemDns(string address)
+    internal static bool IsSystemDns(string address)
     {
         lock (Gate)
         {

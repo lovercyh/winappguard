@@ -313,7 +313,13 @@ public sealed partial class MainForm
                     || result.MalwareBazaar?.Status == AbuseChLookupStatus.InvalidKey)
                 {
                     _remoteQueued.Remove(hash);
-                    FailRemote(hash, "abuse.ch Auth-Key 无效。");
+
+                    var usingBuiltIn = string.IsNullOrWhiteSpace(_abuseChKeyStore.Load())
+                                       && !string.IsNullOrWhiteSpace(BuiltInKeys.AbuseChAuthKey);
+
+                    FailRemote(hash, usingBuiltIn
+                        ? "内置 abuse.ch 配额可能已耗尽或失效，请在「文件信誉…」中填入自己的 Auth-Key。"
+                        : "你的 abuse.ch Auth-Key 无效或无权限。");
                     continue;
                 }
 

@@ -3,6 +3,7 @@ using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core.Storage;
 using WinAppGuard.Core.Diagnostics.Processes;
 using WinAppGuard.Core.Diagnostics.NetworkDetection;
+using WinAppGuard.Core.Time;
 
 namespace WinAppGuard.Core.Features.ProgramProfile;
 
@@ -17,6 +18,12 @@ internal sealed class ProgramProfileRecord
     public int AlertCount { get; set; }
 
     public double EwmaAlertsPerHour { get; set; }
+
+    /// <summary>当前 1 小时统计窗的起点（UTC）。</summary>
+    public DateTime AlertWindowStartUtc { get; set; }
+
+    /// <summary>当前统计窗内的告警数。</summary>
+    public int AlertWindowCount { get; set; }
 
     public bool ColdStart { get; set; }
 
@@ -43,15 +50,20 @@ internal sealed class ProgramProfilesState
 /// </summary>
 internal sealed class ProgramProfileStore : IDisposable
 {
+    private static readonly TimeSpan AlertWindow = TimeSpan.FromHours(1);
+    private static readonly TimeSpan ColdStartWindow = TimeSpan.FromDays(7);
+
     private readonly object _gate = new();
     private readonly JsonStateFile<ProgramProfilesState> _file;
+    private readonly IClock _clock;
     private ProgramProfilesState _state;
     private bool _dirty;
 
-    internal ProgramProfileStore(string path)
+    internal ProgramProfileStore(string path, IClock? clock = null)
     {
         _file = new JsonStateFile<ProgramProfilesState>(path, schemaVersion: 1);
         _state = _file.Load(out var error) ?? new ProgramProfilesState();
+        _clock = clock ?? SystemClock.Instance;
 
         if (error is not null)
         {
@@ -78,7 +90,7 @@ internal sealed class ProgramProfileStore : IDisposable
         }
 
         var key = processPath.Trim().ToLowerInvariant();
-        var now = DateTime.UtcNow;
+        var now = _clock.UtcNow;
 
         lock (_gate)
         {
@@ -96,12 +108,28 @@ internal sealed class ProgramProfileStore : IDisposable
             profile.LastSeenUtc = now;
             profile.AlertCount++;
 
-            var hours = Math.Max(1, (now - profile.FirstSeenUtc).TotalHours);
-            var instantRate = profile.AlertCount / hours;
-            profile.EwmaAlertsPerHour = profile.EwmaAlertsPerHour <= 0
-                ? instantRate
-                : profile.EwmaAlertsPerHour * 0.8 + instantRate * 0.2;
-            profile.ColdStart = now - profile.FirstSeenUtc < TimeSpan.FromDays(7);
+            if (profile.AlertWindowStartUtc == default)
+            {
+                profile.AlertWindowStartUtc = now;
+            }
+
+            var elapsed = now - profile.AlertWindowStartUtc;
+
+            if (elapsed >= AlertWindow)
+            {
+                var hours = Math.Max(1.0, elapsed.TotalHours);
+                var instantRate = profile.AlertWindowCount / hours;
+
+                profile.EwmaAlertsPerHour = profile.EwmaAlertsPerHour <= 0
+                    ? instantRate
+                    : profile.EwmaAlertsPerHour * 0.8 + instantRate * 0.2;
+
+                profile.AlertWindowStartUtc = now;
+                profile.AlertWindowCount = 0;
+            }
+
+            profile.AlertWindowCount++;
+            profile.ColdStart = now - profile.FirstSeenUtc < ColdStartWindow;
 
             if (!string.IsNullOrWhiteSpace(serviceInstance))
             {
@@ -207,6 +235,8 @@ internal sealed class ProgramProfileStore : IDisposable
         LastSeenUtc = source.LastSeenUtc,
         AlertCount = source.AlertCount,
         EwmaAlertsPerHour = source.EwmaAlertsPerHour,
+        AlertWindowStartUtc = source.AlertWindowStartUtc,
+        AlertWindowCount = source.AlertWindowCount,
         ColdStart = source.ColdStart,
         LastServiceInstance = source.LastServiceInstance,
         LastLolbinRule = source.LastLolbinRule,

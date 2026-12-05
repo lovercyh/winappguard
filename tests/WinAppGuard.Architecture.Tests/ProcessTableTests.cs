@@ -57,6 +57,51 @@ public sealed class ProcessTableTests
         Assert.Equal(expected, LolbinMatcher.Match(path, command));
     }
 
+    [Fact]
+    public void EvictsOldestWhenAllPidsAreActive()
+    {
+        var clock = new FakeClock(new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc));
+        var table = new ProcessTable(clock);
+        var start = clock.UtcNow;
+
+        for (var i = 0; i < 9000; i++)
+        {
+            table.AddStart(Entry(i, $@"C:\Tools\p{i}.exe", start.AddSeconds(i)));
+        }
+
+        Assert.True(table.Count <= 8192, $"count={table.Count}");
+        Assert.True(table.EvictedCount > 0);
+        Assert.Null(table.Resolve(0, start.AddSeconds(1)).Entry);
+    }
+
+    [Fact]
+    public void EtwMonitorFaultsAfterConsecutiveParseFailures()
+    {
+        using var monitor = new ProcessEtwMonitor(new ProcessTable());
+
+        for (var i = 0; i < 49; i++)
+        {
+            monitor.NoteParseFailure();
+        }
+
+        Assert.False(monitor.Faulted);
+
+        monitor.NoteParseFailure();
+
+        Assert.True(monitor.Faulted);
+        Assert.False(string.IsNullOrWhiteSpace(monitor.LastError));
+    }
+
+    private sealed class FakeClock : WinAppGuard.Core.Time.IClock
+    {
+        public FakeClock(DateTime utcNow)
+        {
+            UtcNow = utcNow;
+        }
+
+        public DateTime UtcNow { get; }
+    }
+
     private static ProcessTraceEntry Entry(int pid, string path, DateTime start) => new()
     {
         Pid = pid,

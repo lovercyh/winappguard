@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
+using WinAppGuard.Core.Diagnostics;
 using WinAppGuard.Core.Diagnostics.AntiScan;
 using WinAppGuard.Core.Diagnostics.Traffic;
 using WinAppGuard.Core.Storage;
@@ -344,6 +345,7 @@ internal static class TrafficCaptureHost
         lock (PersistGate)
         {
             Aggregator.Clear();
+            DnsTtlTracker.Clear();
             capture?.ResetStatistics();
 
             try
@@ -592,6 +594,7 @@ internal static class TrafficCaptureHost
                 new TrafficObservation(packet, IsFragment: false, default, 0)),
             FragmentObserved = (direction, bytes) => EnqueueObservation(
                 new TrafficObservation(default, IsFragment: true, direction, bytes)),
+            DnsResponseObserved = observation => DnsTtlTracker.Observe(observation),
             Log = message => ServiceLog.Info("WAG-TRAFFIC-017", message),
             DefaultRouteOnly = _defaultRouteOnly,
             ManualDeviceName = _manualDeviceName,

@@ -1,5 +1,7 @@
+using System.Net;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
+using WinAppGuard.Core.Diagnostics;
 using WinAppGuard.Core.Diagnostics.NetworkDetection;
 using WinAppGuard.Localization;
 
@@ -34,6 +36,7 @@ public sealed partial class MainForm
     private ListBox _ndBlocks = null!;
     private int _ndCategoryColumnIndex = -1;
     private int _ndMinConfidence;
+    private CheckBox _ndFoldLocalDnsCheck = null!;
 
     private List<NetworkAlertDto> _ndAlerts = new();
     private List<NetworkBlockDto> _ndBlockList = new();
@@ -175,6 +178,16 @@ public sealed partial class MainForm
             RebuildNetworkDetection();
         };
         filterPanel.Controls.Add(confidenceFilter);
+
+        _ndFoldLocalDnsCheck = new CheckBox
+        {
+            AutoSize = true,
+            Text = Localizer.T("折叠回环/本机 DNS"),
+            Checked = true,
+            Margin = new Padding(12, 8, 3, 3),
+        };
+        _ndFoldLocalDnsCheck.CheckedChanged += (_, _) => RebuildNetworkDetection();
+        filterPanel.Controls.Add(_ndFoldLocalDnsCheck);
 
         _ndAutoRefreshCheckBox = new CheckBox
         {
@@ -422,6 +435,7 @@ public sealed partial class MainForm
         var rows = _ndAlerts
             .Where(alert => MatchesCategoryFilter(alert, filter))
             .Where(alert => alert.Confidence >= _ndMinConfidence)
+            .Where(alert => !_ndFoldLocalDnsCheck.Checked || !IsLocalDnsAlert(alert))
             .Select(alert => new NdRow
             {
                 Id = alert.Id,
@@ -520,6 +534,11 @@ public sealed partial class MainForm
             if (!string.IsNullOrWhiteSpace(status.LastError))
             {
                 _ndStatusLabel.Text += "；" + status.LastError;
+            }
+
+            if (_ndAlerts.Count >= 1000)
+            {
+                _ndStatusLabel.Text += " · " + Localizer.T("仅显示最近 1000 条");
             }
         }
 
@@ -890,6 +909,22 @@ public sealed partial class MainForm
         }
 
         return string.Equals(category, filter, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsLocalDnsAlert(NetworkAlertDto alert)
+    {
+        if (string.IsNullOrWhiteSpace(alert.RemoteAddress))
+        {
+            return false;
+        }
+
+        if (IPAddress.TryParse(alert.RemoteAddress, out var address)
+            && IPAddress.IsLoopback(address))
+        {
+            return true;
+        }
+
+        return DnsBypassDetector.IsSystemDns(alert.RemoteAddress);
     }
 
     private static string CategoryText(string? category)

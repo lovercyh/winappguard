@@ -71,6 +71,8 @@ public sealed partial class MainForm
 
     private void ApplyNpcapStatus(bool enabled, bool installed, bool collecting, bool serviceOnline)
     {
+        UpdateNpcapBanner(enabled, installed);
+
         var connecting = _npcapConnectingUntilUtc > DateTime.UtcNow || _npcapInstallerRunning;
 
         if (!enabled)
@@ -143,6 +145,36 @@ public sealed partial class MainForm
         _npcapStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
         _npcapStatusLabel.IsLink = true;
         _npcapStatusLabel.ToolTipText = Localizer.T("Npcap 已安装，但采集没有运行：点击让服务重新连接。");
+    }
+
+    private void UpdateNpcapBanner(bool enabled, bool installed)
+    {
+        if (!enabled)
+        {
+            _npcapBanner.Visible = false;
+            return;
+        }
+
+        var state = NpcapLocator.GetState(out var version);
+
+        if (state == NpcapState.TooOld)
+        {
+            _npcapBanner.Text = Localizer.IsEnglish
+                ? $"Npcap is too old ({version ?? "?"}). Traffic and port-scan detection are unavailable. Click to upgrade."
+                : $"Npcap 版本过旧（{version ?? "?"}）：流量和反端口扫描不可用。点击升级到 {NpcapInstaller.Version}。";
+            _npcapBanner.Visible = true;
+            return;
+        }
+
+        if (!installed)
+        {
+            _npcapBanner.Text = Localizer.T(
+                "Npcap 未安装：流量和反端口扫描不可用。点击安装 Npcap（会弹一次 UAC）。");
+            _npcapBanner.Visible = true;
+            return;
+        }
+
+        _npcapBanner.Visible = false;
     }
 
     private void OnNpcapStatusLabelClick(object? sender, EventArgs e)

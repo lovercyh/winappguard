@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using WinAppGuard.Contracts;
 using WinAppGuard.Core;
 using WinAppGuard.Core.Diagnostics;
@@ -51,6 +52,7 @@ internal static class StatusBuilder
             Running = etw.Running,
             Fallback = etw.Fallback,
             TableEntries = etw.TableEntries,
+            TableEvictions = etw.TableEvictions,
             EventsSeen = etw.EventsSeen,
             ParseFailures = etw.ParseFailures,
             LolbinMatches = etw.LolbinMatches,
@@ -82,6 +84,11 @@ internal static class StatusBuilder
             LastUtc = dnsBypass.LastUtc,
         };
 
+        var dnsTtl = DnsTtlTracker.Snapshot();
+        status.DnsTtlDomains = dnsTtl.Domains;
+        status.DnsTtlShortDomains = dnsTtl.ShortTtlDomains;
+        status.DnsTtlSuspiciousDomains = dnsTtl.SuspiciousDomains;
+
         var ioc = ThreatFoxIocStore.Snapshot();
         status.Ioc = new IocStatusDto
         {
@@ -91,8 +98,20 @@ internal static class StatusBuilder
             MinConfidence = ioc.MinConfidence,
             SourceUtc = ioc.SourceUtc,
             Matches = ioc.MatchCount,
+            BadLines = ioc.BadLines,
+            LastAttemptUtc = ioc.LastAttemptUtc,
             LastError = ioc.LastError,
         };
+
+        var dataset = ReadDatasetManifest();
+
+        if (dataset is { } info && status.Ioc is { } iocStatus)
+        {
+            iocStatus.DatasetGeneratedUtc = info.GeneratedUtc;
+            iocStatus.DatasetIpCount = info.Ips;
+            iocStatus.DatasetDomainCount = info.Domains;
+            iocStatus.DatasetMinConfidence = info.MinConfidence;
+        }
 
         // 5.12：规则计数来自 RuleSnapshotCache（缓存命中时不开 WFP），
         // 子层存在性单独缓存 1 秒，避免每个 status 都打开 BFE 会话。
@@ -123,6 +142,12 @@ internal static class StatusBuilder
         status.DnsRetentionDays = audit.DnsRetentionDays;
         status.AuditCollecting = AuditHost.Collecting;
         status.AuditEventsWritten = AuditHost.EventsWritten;
+
+        var auditMigration = AuditHost.MigrationState;
+        status.AuditMigrationDone = auditMigration.Migrated;
+        status.AuditMigrationBadRows = auditMigration.BadRows;
+        status.AuditBackupPending = auditMigration.BackupPending;
+        status.AuditMigratedUtc = auditMigration.MigratedUtc;
 
         var traffic = TrafficCaptureHost.GetStatus();
         status.TrafficCollecting = traffic.Collecting;
@@ -210,6 +235,56 @@ internal static class StatusBuilder
             return _modules?.Select(ToDto).ToList();
         }
     }
+
+    private static DatasetManifestInfo? ReadDatasetManifest()
+    {
+        try
+        {
+            var path = Path.Combine(ServicePaths.ThreatFoxDirectory, "datasets.json");
+
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+
+            int ReadInt(string name)
+                => root.TryGetProperty(name, out var value) && value.TryGetInt32(out var parsed)
+                    ? parsed
+                    : 0;
+
+            DateTime? generatedUtc = null;
+
+            if (root.TryGetProperty("generatedUtc", out var generated)
+                && generated.ValueKind == JsonValueKind.String
+                && DateTime.TryParse(
+                    generated.GetString(),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal,
+                    out var parsedTime))
+            {
+                generatedUtc = parsedTime.ToUniversalTime();
+            }
+
+            return new DatasetManifestInfo(
+                generatedUtc,
+                ReadInt("ips"),
+                ReadInt("domains"),
+                ReadInt("minConfidence"));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private sealed record DatasetManifestInfo(
+        DateTime? GeneratedUtc,
+        int Ips,
+        int Domains,
+        int MinConfidence);
 
     private static ModuleStatusDto ToDto(ModuleHealth item) => new()
     {

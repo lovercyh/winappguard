@@ -23,20 +23,31 @@ internal sealed class ProcessEtwMonitor : IDisposable
     private EtwRealtimeSession? _session;
     private long _eventsSeen;
     private long _parseFailures;
+    private long _consecutiveParseFailures;
     private long _lolbinMatches;
+    private volatile bool _faulted;
+    private DateTime? _retryAfterUtc;
     private string? _lastError;
     private DateTime? _lastEventUtc;
+
+    private const int FaultThreshold = 50;
 
     internal ProcessEtwMonitor(ProcessTable table)
     {
         _table = table;
     }
 
-    internal bool IsRunning => _session?.IsRunning == true;
+    internal bool IsRunning => !_faulted && _session?.IsRunning == true;
+
+    internal bool Faulted => _faulted;
+
+    internal DateTime? RetryAfterUtc => _retryAfterUtc;
 
     internal long EventsSeen => Interlocked.Read(ref _eventsSeen);
 
     internal long ParseFailures => Interlocked.Read(ref _parseFailures);
+
+    internal long ConsecutiveParseFailures => Interlocked.Read(ref _consecutiveParseFailures);
 
     internal long LolbinMatches => Interlocked.Read(ref _lolbinMatches);
 
@@ -58,6 +69,9 @@ internal sealed class ProcessEtwMonitor : IDisposable
 
             if (_session.Start())
             {
+                _faulted = false;
+                _retryAfterUtc = null;
+                Interlocked.Exchange(ref _consecutiveParseFailures, 0);
                 _lastError = null;
                 return true;
             }
@@ -107,6 +121,7 @@ internal sealed class ProcessEtwMonitor : IDisposable
                 {
                     _table.AddStop(pid, timestamp);
                     Interlocked.Increment(ref _eventsSeen);
+                    Interlocked.Exchange(ref _consecutiveParseFailures, 0);
                     _lastEventUtc = timestamp;
                 }
 
@@ -149,12 +164,29 @@ internal sealed class ProcessEtwMonitor : IDisposable
             }
 
             Interlocked.Increment(ref _eventsSeen);
+            Interlocked.Exchange(ref _consecutiveParseFailures, 0);
             _lastEventUtc = timestamp;
         }
         catch (Exception)
         {
-            Interlocked.Increment(ref _parseFailures);
+            NoteParseFailure();
         }
+    }
+
+    internal void NoteParseFailure()
+    {
+        Interlocked.Increment(ref _parseFailures);
+        var consecutive = Interlocked.Increment(ref _consecutiveParseFailures);
+
+        if (consecutive < FaultThreshold || _faulted)
+        {
+            return;
+        }
+
+        _faulted = true;
+        _retryAfterUtc = DateTime.UtcNow.AddMinutes(1);
+        _lastError = $"连续 {consecutive} 次无法解析 Kernel-Process 事件，已暂停 ETW 归因。";
+        LocalLog.Warning("[WAG-PROC-ETW-002] " + _lastError);
     }
 
     private static string ReadUtf16(IntPtr data, int length, ref int offset)

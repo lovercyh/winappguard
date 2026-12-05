@@ -21,6 +21,7 @@ partial class MainForm
 
     private Label _titleLabel = null!;
     private LinkLabel _openSourceLink = null!;
+    private LinkLabel _npcapBanner = null!;
     private Label _safetyNoticeLabel = null!;
 
     // ================= 标签页 =================
@@ -201,6 +202,7 @@ partial class MainForm
 
         _titleLabel = new Label();
         _openSourceLink = new LinkLabel();
+        _npcapBanner = new LinkLabel();
         _safetyNoticeLabel = new Label();
         _tabControl = new TabControl();
         _tabConnections = new TabPage();
@@ -372,6 +374,18 @@ partial class MainForm
         _openSourceLink.TabStop = true;
         _openSourceLink.Text = "开源防火墙 · 基于 WFP · 源码公开";
         _openSourceLink.LinkClicked += OnOpenSourceLinkClicked;
+
+        // ---------- Npcap 缺失横幅（条件显示）----------
+        _npcapBanner.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        _npcapBanner.AutoEllipsis = true;
+        _npcapBanner.Location = new Point(24, 48);
+        _npcapBanner.Name = "_npcapBanner";
+        _npcapBanner.Size = new Size(1120, 20);
+        _npcapBanner.TabIndex = 6;
+        _npcapBanner.Visible = false;
+        _npcapBanner.ForeColor = Color.FromArgb(150, 90, 0);
+        _npcapBanner.LinkBehavior = LinkBehavior.HoverUnderline;
+        _npcapBanner.LinkClicked += (_, _) => OnNpcapStatusLabelClick(this, EventArgs.Empty);
 
         // ---------- 说明（常驻）----------
         //
@@ -1558,6 +1572,7 @@ partial class MainForm
         AutoScaleMode = AutoScaleMode.Font;
         ClientSize = new Size(1180, 700);
         Controls.Add(_tabControl);
+        Controls.Add(_npcapBanner);
         Controls.Add(_titleLabel);
         Controls.Add(_openSourceLink);
         Controls.Add(_exitButton);

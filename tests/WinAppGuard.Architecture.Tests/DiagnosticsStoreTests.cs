@@ -156,6 +156,38 @@ public sealed class DiagnosticsStoreTests
     }
 
     [Fact]
+    public void LanTrustedDevicesRoundTrip()
+    {
+        var path = StatePath("lan-trusted.json");
+
+        try
+        {
+            var state = new LanState();
+            state.TrustedDevices.Add("aa-bb-cc-dd-ee-ff");
+            state.Devices.Add(new LanDevice
+            {
+                Adapter = "eth0",
+                Ip = "192.168.1.20",
+                Mac = "aa-bb-cc-dd-ee-ff",
+                Name = "test-pc",
+                Vendor = "test",
+                LastSeenUtc = DateTime.UtcNow,
+            });
+
+            LanStateStore.Save(path, state);
+            var loaded = LanStateStore.Load(path, out var error);
+
+            Assert.Null(error);
+            Assert.Contains("aa-bb-cc-dd-ee-ff", loaded.TrustedDevices);
+            Assert.Contains(loaded.Devices, device => device.Ip == "192.168.1.20");
+        }
+        finally
+        {
+            Cleanup(Path.GetDirectoryName(path)!);
+        }
+    }
+
+    [Fact]
     public void LanEventStoreReadsLegacyDailyFileAndFiltersKinds()
     {
         var directory = TempDirectory();

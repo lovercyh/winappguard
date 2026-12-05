@@ -590,6 +590,11 @@ public sealed partial class MainForm
             {
                 text += Localizer.F(" · 不再提醒 {0}", status.SuppressionCount);
             }
+
+            if (_idsAlerts.Count >= 1000)
+            {
+                text += " · " + Localizer.T("仅显示最近 1000 条");
+            }
         }
 
         if (!_idsServiceAvailable)
@@ -729,14 +734,17 @@ public sealed partial class MainForm
 
         if (string.Equals(choice.Value.Mode, "remote", StringComparison.Ordinal))
         {
-            var response = Gateway.TryElevatedRequest(
+            var result = await Gateway.TryElevatedRequestAsync(
                 new ServiceRequest
                 {
                     Command = ServiceProtocol.Commands.IdsBlock,
                     IdsAlertId = alert.Id,
                     IdsBlockMinutes = choice.Value.Minutes,
                 },
-                out var error);
+                CancellationToken.None);
+
+            var response = result.Payload;
+            var error = result.Error;
 
             if (response is not { Ok: true })
             {

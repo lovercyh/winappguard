@@ -788,7 +788,7 @@
     "Npcap：未连接（反扫描已关闭）": "Npcap: not connected (anti-scan is off)",
     "反端口扫描已在设置里关闭，开启后才会连接 Npcap。": "Anti-port-scan is turned off in Settings; Npcap connects once it is turned on.",
     "Npcap：连接中…": "Npcap: connecting…",
-    "反端口扫描正在通过 Npcap 采集入站 TCP SYN。": "Anti-port-scan is capturing inbound TCP SYNs through Npcap.",
+    "WAG 正在通过 Npcap 抓包检测": "WAG is capturing and detecting through Npcap.",
     "反端口扫描需要 Npcap。点击后用随包官方安装程序安装（会弹一次 UAC）。": "Anti-port-scan needs Npcap. Click to install it with the bundled official installer (one UAC prompt).",
     "已请求服务重新开始采集，稍候会自动更新。": "The service was asked to start capture again; this updates automatically.",
     "防护服务没有运行，无法连接 Npcap。请先启动服务。": "The protection service is not running, so Npcap cannot be connected. Start the service first.",

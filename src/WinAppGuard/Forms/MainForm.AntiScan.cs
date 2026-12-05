@@ -109,7 +109,7 @@ public sealed partial class MainForm
                 : Localizer.F("Npcap：已连接（{0}）", version);
             _npcapStatusLabel.ForeColor = Color.FromArgb(0, 120, 0);
             _npcapStatusLabel.IsLink = false;
-            _npcapStatusLabel.ToolTipText = Localizer.T("反端口扫描正在通过 Npcap 采集入站 TCP SYN。");
+            _npcapStatusLabel.ToolTipText = Localizer.T("WAG 正在通过 Npcap 抓包检测");
             return;
         }
 

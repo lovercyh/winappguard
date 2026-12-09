@@ -110,10 +110,8 @@ public sealed partial class MainForm
             if (ioc.DatasetIpCount > 0 || ioc.DatasetDomainCount > 0)
             {
                 iocText += Localizer.IsEnglish
-                    ? $"\ndataset: {ioc.DatasetIpCount} IPs / {ioc.DatasetDomainCount} domains, " +
-                      $"min {ioc.DatasetMinConfidence}%, generated {ioc.DatasetGeneratedUtc:yyyy-MM-dd}"
-                    : $"\ndataset：{ioc.DatasetIpCount} IP / {ioc.DatasetDomainCount} 域名，" +
-                      $"最低 {ioc.DatasetMinConfidence}%，生成于 {ioc.DatasetGeneratedUtc:yyyy-MM-dd}";
+                    ? $"\ndataset: {ioc.DatasetIpCount} IPs / {ioc.DatasetDomainCount} domains, min {ioc.DatasetMinConfidence}%"
+                    : $"\ndataset：{ioc.DatasetIpCount} IP / {ioc.DatasetDomainCount} 域名，最低 {ioc.DatasetMinConfidence}%";
             }
 
             _etwHealthLabel.Text += "\n" + iocText;

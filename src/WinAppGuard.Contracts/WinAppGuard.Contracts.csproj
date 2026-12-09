@@ -10,8 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>WinAppGuard.Contracts</AssemblyName>
     <RootNamespace>WinAppGuard.Contracts</RootNamespace>
-    <Version>6.5.2</Version>
-    <FileVersion>6.5.2</FileVersion>
+    <Version>6.5.3</Version>
+    <FileVersion>6.5.3</FileVersion>
   </PropertyGroup>
 
 </Project>

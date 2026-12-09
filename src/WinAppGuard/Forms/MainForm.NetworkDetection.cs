@@ -87,7 +87,7 @@ public sealed partial class MainForm
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 62,
+            Height = 96,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = true,
             Padding = new Padding(0, 6, 0, 0),

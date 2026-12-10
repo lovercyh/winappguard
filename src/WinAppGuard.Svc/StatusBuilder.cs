@@ -62,8 +62,9 @@ internal static class StatusBuilder
             NextRetryUtc = etw.NextRetryUtc,
         };
 
-        status.ProgramProfiles = ProgramProfileHost.Snapshot(50)
-            .Select(profile => new ProgramProfileDto
+        status.Incidents = IncidentHost.Status();
+
+        status.ProgramProfiles = ProgramProfileHost.Snapshot(50)            .Select(profile => new ProgramProfileDto
             {
                 Path = profile.Path,
                 FirstSeenUtc = profile.FirstSeenUtc,

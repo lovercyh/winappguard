@@ -133,7 +133,7 @@ internal sealed class NetworkBlockForm : Form
         layout.Controls.Add(new Label
         {
             AutoSize = true,
-            ForeColor = Color.FromArgb(150, 90, 0),
+            ForeColor = ThemePalette.Warning,
             MaximumSize = new Size(480, 0),
             Margin = new Padding(0, 10, 0, 0),
             Text = Localizer.T(

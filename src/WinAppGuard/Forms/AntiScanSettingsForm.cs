@@ -66,7 +66,7 @@ internal sealed class AntiScanSettingsForm : Form
             // 限制最大宽度，长句按窗口宽度换行；不限制的话表格会按单行宽度撑大，
             // 把右侧按钮挤出对话框。
             MaximumSize = new Size(460, 0),
-            ForeColor = npcapAvailable ? Color.FromArgb(0, 120, 0) : Color.FromArgb(191, 87, 0),
+            ForeColor = npcapAvailable ? ThemePalette.Success : ThemePalette.Warning,
         };
 
         _enabled = new CheckBox

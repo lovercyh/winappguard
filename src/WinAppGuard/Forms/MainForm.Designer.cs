@@ -204,7 +204,7 @@ partial class MainForm
         _openSourceLink = new LinkLabel();
         _npcapBanner = new LinkLabel();
         _safetyNoticeLabel = new Label();
-        _tabControl = new TabControl();
+        _tabControl = new ThemedTabControl();
         _tabConnections = new TabPage();
         _tabRules = new TabPage();
         _tabWhitelist = new TabPage();
@@ -364,9 +364,9 @@ partial class MainForm
         _openSourceLink.AutoSize = true;
         _openSourceLink.Font = new Font("Microsoft YaHei UI", 9.75F, FontStyle.Bold, GraphicsUnit.Point);
         _openSourceLink.LinkBehavior = LinkBehavior.HoverUnderline;
-        _openSourceLink.LinkColor = Color.FromArgb(0, 100, 160);
-        _openSourceLink.ActiveLinkColor = Color.FromArgb(0, 70, 120);
-        _openSourceLink.VisitedLinkColor = Color.FromArgb(0, 100, 160);
+        _openSourceLink.LinkColor = ThemePalette.Link;
+        _openSourceLink.ActiveLinkColor = ThemePalette.LinkVisited;
+        _openSourceLink.VisitedLinkColor = ThemePalette.Link;
         _openSourceLink.Location = new Point(252, 24);
         _openSourceLink.Name = "_openSourceLink";
         _openSourceLink.Size = new Size(260, 21);
@@ -383,7 +383,7 @@ partial class MainForm
         _npcapBanner.Size = new Size(1120, 20);
         _npcapBanner.TabIndex = 6;
         _npcapBanner.Visible = false;
-        _npcapBanner.ForeColor = Color.FromArgb(150, 90, 0);
+        _npcapBanner.ForeColor = ThemePalette.Warning;
         _npcapBanner.LinkBehavior = LinkBehavior.HoverUnderline;
         _npcapBanner.LinkClicked += (_, _) => OnNpcapStatusLabelClick(this, EventArgs.Empty);
 
@@ -392,7 +392,7 @@ partial class MainForm
         // 刻意关掉 AutoSize 并写死高度：这段文字是固定长度的常驻说明，
         // 万一以后有人把它改长了、换行了，也只会被裁掉一点，绝不会往下长出去压住标签页。
         _safetyNoticeLabel.AutoSize = false;
-        _safetyNoticeLabel.ForeColor = Color.FromArgb(191, 87, 0);
+        _safetyNoticeLabel.ForeColor = ThemePalette.Warning;
         _safetyNoticeLabel.Location = new Point(27, 52);
         _safetyNoticeLabel.Name = "_safetyNoticeLabel";
         _safetyNoticeLabel.Size = new Size(1120, 20);
@@ -647,7 +647,7 @@ partial class MainForm
         _connectionGrid.AllowUserToResizeRows = false;
         _connectionGrid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Color.FromArgb(245, 247, 250),
+            BackColor = ThemePalette.GridAlternatingRow,
         };
         _connectionGrid.AutoGenerateColumns = false;
         _connectionGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
@@ -720,7 +720,7 @@ partial class MainForm
         // 这一段说明是专门为了回答「我阻止了 chrome，为什么列表里找不到它了」。
         _rulesNoticeLabel.Visible = false;
         _rulesNoticeLabel.Dock = DockStyle.Top;
-        _rulesNoticeLabel.ForeColor = Color.FromArgb(191, 87, 0);
+        _rulesNoticeLabel.ForeColor = ThemePalette.Warning;
         _rulesNoticeLabel.Height = 46;
         _rulesNoticeLabel.Name = "_rulesNoticeLabel";
         _rulesNoticeLabel.Padding = new Padding(0, 2, 0, 0);
@@ -802,7 +802,7 @@ partial class MainForm
         // 6.0：按分组批量删除。只有在下拉框选中具体分组时才可用，
         // 「全部分组 / 未分组」不允许，避免一键误删。
         _rulesDeleteGroupButton.Enabled = false;
-        _rulesDeleteGroupButton.ForeColor = Color.FromArgb(180, 30, 30);
+        _rulesDeleteGroupButton.ForeColor = ThemePalette.Danger;
         _rulesDeleteGroupButton.Location = new Point(168, 76);
         _rulesDeleteGroupButton.Name = "_rulesDeleteGroupButton";
         _rulesDeleteGroupButton.Size = new Size(160, 28);
@@ -845,7 +845,7 @@ partial class MainForm
 
         // ⚠️ 这是不可撤销的批量操作：和普通按钮分开摆（挪到第一行最右）、用红色文字，
         //    避免手一滑就把所有规则删光。确认框里仍会列出条数并要求两次确认。
-        _rulesDeleteAllButton.ForeColor = Color.FromArgb(180, 30, 30);
+        _rulesDeleteAllButton.ForeColor = ThemePalette.Danger;
         _rulesDeleteAllButton.Location = new Point(900, 4);
         _rulesDeleteAllButton.Name = "_rulesDeleteAllButton";
         _rulesDeleteAllButton.Size = new Size(200, 28);
@@ -876,7 +876,7 @@ partial class MainForm
         _rulesGrid.AllowUserToResizeRows = false;
         _rulesGrid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Color.FromArgb(245, 247, 250),
+            BackColor = ThemePalette.GridAlternatingRow,
         };
         _rulesGrid.AutoGenerateColumns = false;
         _rulesGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
@@ -913,7 +913,7 @@ partial class MainForm
 
         _whitelistNoticeLabel.Visible = false;
         _whitelistNoticeLabel.Dock = DockStyle.Top;
-        _whitelistNoticeLabel.ForeColor = Color.FromArgb(191, 87, 0);
+        _whitelistNoticeLabel.ForeColor = ThemePalette.Warning;
         _whitelistNoticeLabel.Height = 80;
         _whitelistNoticeLabel.Name = "_whitelistNoticeLabel";
         _whitelistNoticeLabel.Padding = new Padding(0, 2, 0, 0);
@@ -1023,7 +1023,7 @@ partial class MainForm
         _whitelistAddFolderButton.Click += OnWhitelistAddFolderButtonClick;
 
         _whitelistDeleteGroupButton.Enabled = false;
-        _whitelistDeleteGroupButton.ForeColor = Color.FromArgb(180, 30, 30);
+        _whitelistDeleteGroupButton.ForeColor = ThemePalette.Danger;
         _whitelistDeleteGroupButton.Location = new Point(168, 76);
         _whitelistDeleteGroupButton.Name = "_whitelistDeleteGroupButton";
         _whitelistDeleteGroupButton.Size = new Size(160, 28);
@@ -1040,7 +1040,7 @@ partial class MainForm
         _whitelistHintLabel.TabIndex = 4;
         _whitelistHintLabel.Text = "未选中任何程序";
 
-        _whitelistClearButton.ForeColor = Color.FromArgb(180, 30, 30);
+        _whitelistClearButton.ForeColor = ThemePalette.Danger;
         _whitelistClearButton.Location = new Point(900, 4);
         _whitelistClearButton.Name = "_whitelistClearButton";
         _whitelistClearButton.Size = new Size(200, 28);
@@ -1055,7 +1055,7 @@ partial class MainForm
         _whitelistGrid.AllowUserToResizeRows = false;
         _whitelistGrid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Color.FromArgb(245, 247, 250),
+            BackColor = ThemePalette.GridAlternatingRow,
         };
         _whitelistGrid.AutoGenerateColumns = false;
         _whitelistGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
@@ -1093,7 +1093,7 @@ partial class MainForm
         // 分区内部仍然全部用 Dock 布局（见下面「开机自启」面板的说明）。
         _settingsNoticeLabel.AutoSize = true;
         _settingsNoticeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-        _settingsNoticeLabel.ForeColor = Color.FromArgb(191, 87, 0);
+        _settingsNoticeLabel.ForeColor = ThemePalette.Warning;
         _settingsNoticeLabel.Location = new Point(6, 6);
         _settingsNoticeLabel.MaximumSize = new Size(1060, 0);
         _settingsNoticeLabel.Name = "_settingsNoticeLabel";

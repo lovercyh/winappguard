@@ -477,7 +477,7 @@ internal sealed class FileReputationForm : Form
         _verdictLabel.Text = summary;
         _verdictLabel.ForeColor = verdict switch
         {
-            FileReputationVerdict.KnownMalicious => Color.Firebrick,
+            FileReputationVerdict.KnownMalicious => ThemePalette.Danger,
             FileReputationVerdict.Suspicious => Color.DarkOrange,
             FileReputationVerdict.LowConfidence => Color.DarkGoldenrod,
             _ => SystemColors.ControlText,

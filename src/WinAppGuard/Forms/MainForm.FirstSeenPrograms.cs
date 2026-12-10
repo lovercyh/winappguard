@@ -118,7 +118,7 @@ public sealed partial class MainForm
         {
             AutoSize = true,
             Text = Localizer.T("发现新程序联网后自动阻止（高风险；只阻止后续连接）"),
-            ForeColor = Color.FromArgb(180, 30, 30),
+            ForeColor = ThemePalette.Danger,
             Margin = new Padding(0, 3, 0, 0),
         };
         _toolTip.SetToolTip(
@@ -133,7 +133,7 @@ public sealed partial class MainForm
             Dock = DockStyle.Top,
             Height = 38,
             Visible = false,
-            ForeColor = Color.FromArgb(191, 87, 0),
+            ForeColor = ThemePalette.Warning,
             Text = Localizer.T(
                 "只记录本模式开启后的程序路径和联网时间；开启前已联网的程序记为「启用时已在线」。" +
                 "不记录 IP、域名或连接内容，不会上传。"),

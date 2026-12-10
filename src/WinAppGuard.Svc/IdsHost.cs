@@ -40,6 +40,14 @@ internal static class IdsHost
     private static int _evaluating;
     private static int _generation;
     private static DateTime? _lastAlertUtc;
+    private static Action<IdsAlert>? _alertObserver;
+
+    /// <summary>6.6.0：事件链的 IDS 告警订阅。</summary>
+    internal static Action<IdsAlert>? AlertObserved
+    {
+        get { lock (Gate) { return _alertObserver; } }
+        set { lock (Gate) { _alertObserver = value; } }
+    }
 
     internal static bool Enabled
     {
@@ -338,6 +346,28 @@ internal static class IdsHost
                 }
 
                 _alerts.RemoveRange(MaxAlerts, excess);
+            }
+        }
+
+        Action<IdsAlert>? observer;
+
+        lock (Gate)
+        {
+            observer = _alertObserver;
+        }
+
+        if (observer is not null)
+        {
+            foreach (var alert in raised)
+            {
+                try
+                {
+                    observer(alert);
+                }
+                catch (Exception ex)
+                {
+                    ServiceLog.Warning("WAG-IDS-012", "Incident IDS observer failed.", ex);
+                }
             }
         }
 

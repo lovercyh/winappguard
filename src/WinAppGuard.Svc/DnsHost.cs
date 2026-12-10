@@ -30,6 +30,7 @@ internal static class DnsHost
     private static int _startFailures;
     private static bool _stopping;
     private static Action<DnsQueryRecord>? _querySink;
+    private static Action<DnsQueryRecord>? _queryObserver;
 
     private static readonly List<DnsQueryRecord> PendingWrites = new();
     private static DateTime _nextPruneUtc = DateTime.MinValue;
@@ -51,6 +52,13 @@ internal static class DnsHost
                 _monitor.QueryObserved = OnQueryObserved;
             }
         }
+    }
+
+    /// <summary>6.6.0：事件链的 DNS 订阅；与 IDS 的单 sink 解耦。</summary>
+    internal static Action<DnsQueryRecord>? QueryObserved
+    {
+        get { lock (Gate) { return _queryObserver; } }
+        set { lock (Gate) { _queryObserver = value; } }
     }
 
     internal static void Start()
@@ -95,6 +103,7 @@ internal static class DnsHost
             monitor = _monitor;
             _monitor = null;
             _querySink = null;
+            _queryObserver = null;
         }
 
         monitor?.Dispose();
@@ -281,11 +290,13 @@ internal static class DnsHost
     private static void OnQueryObserved(DnsQueryRecord record)
     {
         Action<DnsQueryRecord>? sink;
+        Action<DnsQueryRecord>? observer;
         var flush = false;
 
         lock (Gate)
         {
             sink = _querySink;
+            observer = _queryObserver;
             PendingWrites.Add(record);
             flush = PendingWrites.Count >= 200;
         }
@@ -296,7 +307,23 @@ internal static class DnsHost
         }
 
         // IDS 回调放在最后：即使写库失败，也不能影响其它订阅者。
-        sink?.Invoke(record);
+        try
+        {
+            sink?.Invoke(record);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-DNS-010", "IDS DNS sink failed.", ex);
+        }
+
+        try
+        {
+            observer?.Invoke(record);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-DNS-011", "Incident DNS observer failed.", ex);
+        }
     }
 
     private static void FlushPending()

@@ -121,6 +121,11 @@ public sealed class AppSettings
     public bool NewProgramBalloonEnabled { get; set; } = true;
 
     /// <summary>
+    /// 6.6.0：深色模式。需要重启后生效；Windows 11 原生深色，Windows 10 退回浅色。
+    /// </summary>
+    public bool DarkModeEnabled { get; set; }
+
+    /// <summary>
     /// 5.8：新程序默认阻止（高风险）。开启后新程序会被服务临时阻止，
     /// 并弹出居中确认框询问是否允许联网。默认关闭。
     /// </summary>

@@ -28,7 +28,29 @@ internal static class TrafficHost
     private static bool _stopping;
     private static DateTime _nextRetryUtc = DateTime.MinValue;
     private static Action<NetworkFlowObservation>? _flowSink;
+    private static Action<NetworkFlowObservation>? _flowObserver;
     private static bool _captureFlows;
+
+    /// <summary>6.6.0：事件链的 flow 订阅；与 IDS 的单 sink 解耦。</summary>
+    internal static Action<NetworkFlowObservation>? FlowObserved
+    {
+        get { lock (Gate) { return _flowObserver; } }
+        set
+        {
+            lock (Gate)
+            {
+                _flowObserver = value;
+
+                if (_monitor is not null)
+                {
+                    _monitor.CaptureFlows = _captureFlows || _flowObserver is not null;
+                    _monitor.FlowObserved = _captureFlows || _flowObserver is not null
+                        ? OnFlowReceived
+                        : null;
+                }
+            }
+        }
+    }
 
     internal static bool Collecting
     {
@@ -56,8 +78,10 @@ internal static class TrafficHost
 
             if (_monitor is not null)
             {
-                _monitor.FlowObserved = sink;
-                _monitor.CaptureFlows = capture;
+                _monitor.FlowObserved = capture || _flowObserver is not null
+                    ? OnFlowReceived
+                    : null;
+                _monitor.CaptureFlows = capture || _flowObserver is not null;
             }
         }
     }
@@ -97,11 +121,42 @@ internal static class TrafficHost
             monitor = _monitor;
             _monitor = null;
             _flowSink = null;
+            _flowObserver = null;
             _captureFlows = false;
         }
 
         monitor?.Dispose();
         ServiceLog.Info("WAG-TRAFFIC-002", "Network ETW session stopped.");
+    }
+
+    private static void OnFlowReceived(NetworkFlowObservation observation)
+    {
+        Action<NetworkFlowObservation>? sink;
+        Action<NetworkFlowObservation>? observer;
+
+        lock (Gate)
+        {
+            sink = _flowSink;
+            observer = _flowObserver;
+        }
+
+        try
+        {
+            sink?.Invoke(observation);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-TRAFFIC-007", "IDS flow sink failed.", ex);
+        }
+
+        try
+        {
+            observer?.Invoke(observation);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-TRAFFIC-008", "Incident flow observer failed.", ex);
+        }
     }
 
     private static void Watchdog()
@@ -180,8 +235,10 @@ internal static class TrafficHost
 
             _startFailures = 0;
             _nextRetryUtc = DateTime.MinValue;
-            monitor.FlowObserved = _flowSink;
-            monitor.CaptureFlows = _captureFlows;
+            monitor.FlowObserved = _captureFlows || _flowObserver is not null
+                ? OnFlowReceived
+                : null;
+            monitor.CaptureFlows = _captureFlows || _flowObserver is not null;
             _monitor = monitor;
         }
     }

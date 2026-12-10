@@ -70,7 +70,7 @@ public sealed partial class MainForm
             Dock = DockStyle.Top,
             Height = 36,
             Visible = false,
-            ForeColor = Color.FromArgb(191, 87, 0),
+            ForeColor = ThemePalette.Warning,
             Text = Localizer.T(
                 "被动检测：只告警，不自动拦截。命中后可手动选择 WFP 临时阻断；HTTPS 正文不可见。"),
         };
@@ -223,7 +223,7 @@ public sealed partial class MainForm
             MultiSelect = false,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             RowHeadersVisible = false,
-            BackgroundColor = Color.White,
+            BackgroundColor = SystemColors.Window,
         };
 
         _ndGrid.Columns.Add(new DataGridViewTextBoxColumn

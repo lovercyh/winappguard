@@ -90,6 +90,9 @@ public static class ServicePaths
     /// <summary>6.0：程序画像。</summary>
     public static string ProgramProfilesFile => Path.Combine(DataDirectory, "program-profiles.json");
 
+    /// <summary>6.6.0：事件链 Story 开关与设置。</summary>
+    public static string IncidentSettingsFile => Path.Combine(DataDirectory, "incident-settings.json");
+
     /// <summary>6.0：ThreatFox 威胁情报目录（IOC CSV 与 Suricata 规则快照）。</summary>
     public static string ThreatFoxDirectory => Path.Combine(DataDirectory, "threatfox");
 

@@ -150,6 +150,11 @@ internal static class NetworkBlockHost
 
             Blocks.Add(block);
 
+            if (string.Equals(kind, "process", StringComparison.OrdinalIgnoreCase))
+            {
+                IncidentHost.PublishProgramBlock(target, "network block");
+            }
+
             ServiceLog.Operation(
                 "WAG-ND-012",
                 $"Manual network block: id={block.Id}, kind={kind}, target={target}, " +
@@ -243,6 +248,11 @@ internal static class NetworkBlockHost
         }
 
         Blocks.Remove(block);
+
+        if (string.Equals(block.Kind, "process", StringComparison.OrdinalIgnoreCase))
+        {
+            IncidentHost.PublishProgramBlock(block.Target, "network block released", removed: true);
+        }
     }
 
     private static void StopLocked()

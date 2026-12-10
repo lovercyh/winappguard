@@ -296,6 +296,20 @@ public static class ServiceProtocol
         /// <summary>4.5：临时阻断 / 解除某个名称解析来源（写，需提权）。</summary>
         public const string BlockNameSource = "write.name-resolution.block";
 
+        // ---- 6.6.0 事件链 ----
+
+        /// <summary>6.6.0：读取最近事件链摘要（只读）。</summary>
+        public const string QueryIncidents = "query.incidents";
+
+        /// <summary>6.6.0：读取单条事件链详情（只读）。</summary>
+        public const string QueryIncident = "query.incident";
+
+        /// <summary>6.6.0：标记事件链裁决（写，需提权）。</summary>
+        public const string IncidentVerdict = "write.incident.verdict";
+
+        /// <summary>6.6.0：修改事件链 Story 开关（写，需提权）。</summary>
+        public const string IncidentConfigure = "write.incident.configure";
+
         /// <summary>清空全部审计记录（服务先停采集，删完再恢复）。</summary>
         public const string AuditClear = "write.audit.clear";
     }

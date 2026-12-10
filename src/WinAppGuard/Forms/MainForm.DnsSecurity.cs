@@ -108,7 +108,7 @@ public sealed partial class MainForm
             Width = 320,
             Height = 20,
             Visible = false,
-            ForeColor = Color.FromArgb(191, 87, 0),
+            ForeColor = ThemePalette.Warning,
             Text = Localizer.T("只告警、不阻断：DNS 与正常上网共用链路，拦截会打断上网。"),
             AutoEllipsis = true,
         };

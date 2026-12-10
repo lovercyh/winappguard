@@ -27,6 +27,7 @@ internal static class ServiceCatalog
     private const string AntiScanModule = "antiscan";
     private const string LanModule = "lan";
     private const string ConfigIntegrityModule = "config-integrity";
+    private const string IncidentModule = "incidents";
 
     internal static CommandRouter CreateRouter()
     {
@@ -294,6 +295,31 @@ internal static class ServiceCatalog
             ServiceProtocol.Commands.ClearAntiScan,
             AntiScanModule,
             context => AntiScanHost.Clear(context.Request));
+
+        // ------------------------------------------------------------------- 事件链
+        Route(
+            router,
+            ServiceProtocol.Commands.QueryIncidents,
+            IncidentModule,
+            context => IncidentHost.Query(context.Request));
+
+        Route(
+            router,
+            ServiceProtocol.Commands.QueryIncident,
+            IncidentModule,
+            context => IncidentHost.QueryDetail(context.Request));
+
+        Route(
+            router,
+            ServiceProtocol.Commands.IncidentVerdict,
+            IncidentModule,
+            context => IncidentHost.Verdict(context.Request));
+
+        Route(
+            router,
+            ServiceProtocol.Commands.IncidentConfigure,
+            IncidentModule,
+            context => IncidentHost.Configure(context.Request));
 
         // ------------------------------------------------------------------- LAN
         // 4.2：局域网。

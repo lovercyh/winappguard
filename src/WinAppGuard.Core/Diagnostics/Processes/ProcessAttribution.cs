@@ -10,7 +10,10 @@ internal sealed record ProcessAttributionResult(
     string ServiceInstance,
     string? LolbinRule,
     bool Exact,
-    string Source);
+    string Source,
+    int ParentPid = 0,
+    DateTime? ParentStartUtc = null,
+    DateTime? ProcessStartUtc = null);
 
 /// <summary>
 /// 6.0：外部模块查询进程归属的唯一入口。
@@ -41,11 +44,13 @@ internal static class ProcessAttribution
             if (lookup.Entry is { } entry)
             {
                 var parentPath = string.Empty;
+                DateTime? parentStartUtc = null;
 
                 if (entry.ParentPid > 0)
                 {
-                    parentPath = table.ResolveCurrent(entry.ParentPid).Entry?.ImagePath
-                                 ?? string.Empty;
+                    var parent = table.Resolve(entry.ParentPid, entry.StartUtc);
+                    parentPath = parent.Entry?.ImagePath ?? string.Empty;
+                    parentStartUtc = parent.Entry?.StartUtc;
                 }
 
                 return new ProcessAttributionResult(
@@ -58,7 +63,10 @@ internal static class ProcessAttribution
                     entry.ServiceInstance,
                     entry.LolbinRule,
                     lookup.Exact,
-                    "etw");
+                    "etw",
+                    entry.ParentPid,
+                    parentStartUtc,
+                    entry.StartUtc);
             }
         }
 
@@ -103,6 +111,13 @@ internal static class ProcessEtwHost
     private static DateTime? _nextRetryUtc;
 
     internal static bool Enabled { get; set; } = true;
+
+    /// <summary>6.6.0：事件链接口。为 null 时不影响原有 ETW 行为。</summary>
+    internal static Action<ProcessTraceEntry, DateTime>? ProcessStarted { get; set; }
+
+    internal static Action<int, DateTime>? ProcessStopped { get; set; }
+
+    internal static IReadOnlyList<ProcessTraceEntry> SnapshotProcesses() => Table.Snapshot();
 
     internal static void Start()
     {
@@ -189,6 +204,8 @@ internal static class ProcessEtwHost
         _monitor = null;
 
         var monitor = new ProcessEtwMonitor(Table);
+        monitor.ProcessStarted = (entry, utc) => ProcessStarted?.Invoke(entry, utc);
+        monitor.ProcessStopped = (pid, utc) => ProcessStopped?.Invoke(pid, utc);
 
         if (monitor.Start())
         {

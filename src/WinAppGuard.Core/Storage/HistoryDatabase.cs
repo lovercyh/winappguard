@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using WinAppGuard.Contracts;
 using WinAppGuard.Core.Audit;
 using WinAppGuard.Core.Diagnostics;
+using WinAppGuard.Core.Diagnostics.Incidents;
 using WinAppGuard.Core.Diagnostics.Traffic;
 
 namespace WinAppGuard.Core.Storage;
@@ -46,6 +47,7 @@ internal sealed class HistoryDatabase : IDisposable
     private readonly object _gate = new();
     private readonly string _path;
     private readonly bool _readOnly;
+    private const int CurrentSchemaVersion = 2;
 
     private SqliteConnection? _connection;
     private bool _disposed;
@@ -368,6 +370,456 @@ internal sealed class HistoryDatabase : IDisposable
             return (migrated, badRows, backupPending, migratedUtc);
         }
     }
+
+    // ------------------------------------------------------------------
+    // 6.6.0：事件链
+    // ------------------------------------------------------------------
+
+    internal void AppendIncident(Incident incident)
+    {
+        lock (_gate)
+        {
+            using var transaction = _connection!.BeginTransaction();
+
+            using (var command = _connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "INSERT OR REPLACE INTO incidents(" +
+                    "id, version, story, title, status, confidence, root_pid, root_start_utc, " +
+                    "first_utc, last_utc, truncated, dismiss_reason) VALUES (" +
+                    "@id, @version, @story, @title, @status, @confidence, @root_pid, @root_start_utc, " +
+                    "@first_utc, @last_utc, @truncated, @dismiss_reason);";
+                command.Parameters.AddWithValue("@id", incident.Id);
+                command.Parameters.AddWithValue("@version", incident.Version);
+                command.Parameters.AddWithValue("@story", (int)incident.Story);
+                command.Parameters.AddWithValue("@title", incident.Title);
+                command.Parameters.AddWithValue("@status", (int)incident.Status);
+                command.Parameters.AddWithValue("@confidence", incident.Confidence);
+                command.Parameters.AddWithValue("@root_pid", incident.Root.Pid);
+                command.Parameters.AddWithValue("@root_start_utc", FormatTime(incident.Root.StartUtc));
+                command.Parameters.AddWithValue("@first_utc", FormatTime(incident.FirstUtc));
+                command.Parameters.AddWithValue("@last_utc", FormatTime(incident.LastUtc));
+                command.Parameters.AddWithValue("@truncated", incident.Truncated ? 1 : 0);
+                command.Parameters.AddWithValue(
+                    "@dismiss_reason",
+                    (object?)incident.DismissReason ?? DBNull.Value);
+                command.ExecuteNonQuery();
+            }
+
+            using (var deleteNodes = _connection.CreateCommand())
+            {
+                deleteNodes.Transaction = transaction;
+                deleteNodes.CommandText = "DELETE FROM incident_nodes WHERE incident_id = @id;";
+                deleteNodes.Parameters.AddWithValue("@id", incident.Id);
+                deleteNodes.ExecuteNonQuery();
+            }
+
+            using (var deleteEdges = _connection.CreateCommand())
+            {
+                deleteEdges.Transaction = transaction;
+                deleteEdges.CommandText = "DELETE FROM incident_edges WHERE incident_id = @id;";
+                deleteEdges.Parameters.AddWithValue("@id", incident.Id);
+                deleteEdges.ExecuteNonQuery();
+            }
+
+            using (var node = _connection.CreateCommand())
+            {
+                node.Transaction = transaction;
+                node.CommandText =
+                    "INSERT OR REPLACE INTO incident_nodes(" +
+                    "id, incident_id, kind, observed_utc, source_time_utc, source, exe_path, pid, " +
+                    "process_start_utc, parent_pid, parent_start_utc, attribution_exact, lolbin_rule, " +
+                    "remote, remote_port, protocol, domain, signature_id, category, confidence, " +
+                    "block_ref, verdict, uncertain) VALUES (" +
+                    "@id, @incident_id, @kind, @observed_utc, @source_time_utc, @source, @exe_path, @pid, " +
+                    "@process_start_utc, @parent_pid, @parent_start_utc, @attribution_exact, @lolbin_rule, " +
+                    "@remote, @remote_port, @protocol, @domain, @signature_id, @category, @confidence, " +
+                    "@block_ref, @verdict, @uncertain);";
+
+                var id = node.Parameters.Add("@id", SqliteType.Integer);
+                var incidentId = node.Parameters.Add("@incident_id", SqliteType.Integer);
+                var kind = node.Parameters.Add("@kind", SqliteType.Integer);
+                var observedUtc = node.Parameters.Add("@observed_utc", SqliteType.Text);
+                var sourceTimeUtc = node.Parameters.Add("@source_time_utc", SqliteType.Text);
+                var source = node.Parameters.Add("@source", SqliteType.Text);
+                var exePath = node.Parameters.Add("@exe_path", SqliteType.Text);
+                var pid = node.Parameters.Add("@pid", SqliteType.Integer);
+                var processStartUtc = node.Parameters.Add("@process_start_utc", SqliteType.Text);
+                var parentPid = node.Parameters.Add("@parent_pid", SqliteType.Integer);
+                var parentStartUtc = node.Parameters.Add("@parent_start_utc", SqliteType.Text);
+                var attributionExact = node.Parameters.Add("@attribution_exact", SqliteType.Integer);
+                var lolbinRule = node.Parameters.Add("@lolbin_rule", SqliteType.Text);
+                var remote = node.Parameters.Add("@remote", SqliteType.Text);
+                var remotePort = node.Parameters.Add("@remote_port", SqliteType.Integer);
+                var protocol = node.Parameters.Add("@protocol", SqliteType.Text);
+                var domain = node.Parameters.Add("@domain", SqliteType.Text);
+                var signatureId = node.Parameters.Add("@signature_id", SqliteType.Text);
+                var category = node.Parameters.Add("@category", SqliteType.Text);
+                var confidence = node.Parameters.Add("@confidence", SqliteType.Integer);
+                var blockRef = node.Parameters.Add("@block_ref", SqliteType.Text);
+                var verdict = node.Parameters.Add("@verdict", SqliteType.Integer);
+                var uncertain = node.Parameters.Add("@uncertain", SqliteType.Integer);
+
+                foreach (var item in incident.Nodes)
+                {
+                    id.Value = item.Id;
+                    incidentId.Value = incident.Id;
+                    kind.Value = (int)item.Kind;
+                    observedUtc.Value = FormatTime(item.ObservedUtc);
+                    sourceTimeUtc.Value = item.SourceTimeUtc is { } sourceTime
+                        ? FormatTime(sourceTime)
+                        : DBNull.Value;
+                    source.Value = item.Source;
+                    exePath.Value = (object?)item.ExePath ?? DBNull.Value;
+                    pid.Value = item.Pid;
+                    processStartUtc.Value = item.ProcessStartUtc == default
+                        ? DBNull.Value
+                        : FormatTime(item.ProcessStartUtc);
+                    parentPid.Value = item.ParentPid;
+                    parentStartUtc.Value = item.ParentStartUtc is { } parentStart
+                        ? FormatTime(parentStart)
+                        : DBNull.Value;
+                    attributionExact.Value = item.AttributionExact ? 1 : 0;
+                    lolbinRule.Value = (object?)item.LolbinRule ?? DBNull.Value;
+                    remote.Value = (object?)item.Remote ?? DBNull.Value;
+                    remotePort.Value = item.RemotePort;
+                    protocol.Value = (object?)item.Protocol ?? DBNull.Value;
+                    domain.Value = (object?)item.Domain ?? DBNull.Value;
+                    signatureId.Value = (object?)item.SignatureId ?? DBNull.Value;
+                    category.Value = (object?)item.Category ?? DBNull.Value;
+                    confidence.Value = item.Confidence;
+                    blockRef.Value = (object?)item.BlockRef ?? DBNull.Value;
+                    verdict.Value = (int)item.Verdict;
+                    uncertain.Value = item.Uncertain ? 1 : 0;
+                    node.ExecuteNonQuery();
+                }
+            }
+
+            using (var edge = _connection.CreateCommand())
+            {
+                edge.Transaction = transaction;
+                edge.CommandText =
+                    "INSERT INTO incident_edges(" +
+                    "incident_id, from_node_id, to_node_id, relation, evidence_text, weight, " +
+                    "uncertain, edge_time_utc) VALUES (" +
+                    "@incident_id, @from_node_id, @to_node_id, @relation, @evidence_text, @weight, " +
+                    "@uncertain, @edge_time_utc);";
+
+                var incidentId = edge.Parameters.Add("@incident_id", SqliteType.Integer);
+                var fromNodeId = edge.Parameters.Add("@from_node_id", SqliteType.Integer);
+                var toNodeId = edge.Parameters.Add("@to_node_id", SqliteType.Integer);
+                var relation = edge.Parameters.Add("@relation", SqliteType.Text);
+                var evidenceText = edge.Parameters.Add("@evidence_text", SqliteType.Text);
+                var weight = edge.Parameters.Add("@weight", SqliteType.Integer);
+                var uncertain = edge.Parameters.Add("@uncertain", SqliteType.Integer);
+                var edgeTimeUtc = edge.Parameters.Add("@edge_time_utc", SqliteType.Text);
+
+                foreach (var item in incident.Edges)
+                {
+                    incidentId.Value = incident.Id;
+                    fromNodeId.Value = item.FromNodeId;
+                    toNodeId.Value = item.ToNodeId;
+                    relation.Value = item.Relation;
+                    evidenceText.Value = item.EvidenceText;
+                    weight.Value = item.Weight;
+                    uncertain.Value = item.Uncertain ? 1 : 0;
+                    edgeTimeUtc.Value = FormatTime(item.EdgeTimeUtc);
+                    edge.ExecuteNonQuery();
+                }
+            }
+
+            transaction.Commit();
+        }
+    }
+
+    internal IReadOnlyList<Incident> ReadIncidents(
+        int maxCount,
+        long? incidentId = null,
+        bool includeDetails = true)
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+
+            if (incidentId is { } id)
+            {
+                command.CommandText =
+                    "SELECT id, version, story, title, status, confidence, root_pid, root_start_utc, " +
+                    "first_utc, last_utc, truncated, dismiss_reason FROM incidents " +
+                    "WHERE id = @incident_id;";
+                command.Parameters.AddWithValue("@incident_id", id);
+            }
+            else
+            {
+                command.CommandText =
+                    "SELECT id, version, story, title, status, confidence, root_pid, root_start_utc, " +
+                    "first_utc, last_utc, truncated, dismiss_reason FROM incidents " +
+                    "ORDER BY last_utc DESC, id DESC" +
+                    (maxCount > 0 && maxCount != int.MaxValue ? " LIMIT @max" : ";");
+
+                if (maxCount > 0 && maxCount != int.MaxValue)
+                {
+                    command.Parameters.AddWithValue("@max", maxCount);
+                }
+            }
+
+            var incidents = new List<Incident>();
+            var byId = new Dictionary<long, Incident>();
+
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    var incident = new Incident
+                    {
+                        Id = reader.GetInt64(0),
+                        Version = reader.GetInt32(1),
+                        Story = (StoryKind)reader.GetInt32(2),
+                        Title = reader.GetString(3),
+                        Status = (IncidentStatus)reader.GetInt32(4),
+                        Confidence = reader.GetInt32(5),
+                        Root = new IncidentProcessIdentity(
+                            reader.GetInt32(6),
+                            ParseTimeOrEmpty(reader.GetString(7))),
+                        FirstUtc = ParseTime(reader.GetString(8)),
+                        LastUtc = ParseTime(reader.GetString(9)),
+                        Truncated = reader.GetInt32(10) != 0,
+                    };
+
+                    incident.DismissReason = reader.IsDBNull(11) ? null : reader.GetString(11);
+                    incidents.Add(incident);
+                    byId[incident.Id] = incident;
+                }
+            }
+
+            if (incidents.Count == 0)
+            {
+                return incidents;
+            }
+
+            if (!includeDetails)
+            {
+                return incidents;
+            }
+
+            using (var nodes = CreateCommandLocked())
+            {
+                nodes.CommandText =
+                    "SELECT id, incident_id, kind, observed_utc, source_time_utc, source, exe_path, pid, " +
+                    "process_start_utc, parent_pid, parent_start_utc, attribution_exact, lolbin_rule, " +
+                    "remote, remote_port, protocol, domain, signature_id, category, confidence, " +
+                    "block_ref, verdict, uncertain FROM incident_nodes " +
+                    "WHERE incident_id IN (";
+
+                if (incidentId is { } nodeIncidentId)
+                {
+                    nodes.CommandText += "SELECT @incident_id";
+                    nodes.Parameters.AddWithValue("@incident_id", nodeIncidentId);
+                }
+                else
+                {
+                    nodes.CommandText +=
+                        "SELECT id FROM incidents ORDER BY last_utc DESC, id DESC" +
+                        (maxCount > 0 && maxCount != int.MaxValue ? " LIMIT @max" : string.Empty);
+
+                    if (maxCount > 0 && maxCount != int.MaxValue)
+                    {
+                        nodes.Parameters.AddWithValue("@max", maxCount);
+                    }
+                }
+
+                nodes.CommandText += ") ORDER BY id;";
+                using var reader = nodes.ExecuteReader();
+
+                while (reader.Read())
+                {
+                    var nodeIncidentIdValue = reader.GetInt64(1);
+
+                    if (!byId.TryGetValue(nodeIncidentIdValue, out var incident))
+                    {
+                        continue;
+                    }
+
+                    incident.AddNode(
+                        new EvidenceNode
+                        {
+                            Id = reader.GetInt64(0),
+                            Kind = (EvidenceKind)reader.GetInt32(2),
+                            ObservedUtc = ParseTime(reader.GetString(3)),
+                            SourceTimeUtc = reader.IsDBNull(4) ? null : ParseTime(reader.GetString(4)),
+                            Source = reader.GetString(5),
+                            ExePath = reader.IsDBNull(6) ? null : reader.GetString(6),
+                            Pid = reader.GetInt32(7),
+                            ProcessStartUtc = reader.IsDBNull(8) ? default : ParseTime(reader.GetString(8)),
+                            ParentPid = reader.GetInt32(9),
+                            ParentStartUtc = reader.IsDBNull(10) ? null : ParseTime(reader.GetString(10)),
+                            AttributionExact = reader.GetInt32(11) != 0,
+                            LolbinRule = reader.IsDBNull(12) ? null : reader.GetString(12),
+                            Remote = reader.IsDBNull(13) ? null : reader.GetString(13),
+                            RemotePort = reader.GetInt32(14),
+                            Protocol = reader.IsDBNull(15) ? null : reader.GetString(15),
+                            Domain = reader.IsDBNull(16) ? null : reader.GetString(16),
+                            SignatureId = reader.IsDBNull(17) ? null : reader.GetString(17),
+                            Category = reader.IsDBNull(18) ? null : reader.GetString(18),
+                            Confidence = reader.GetInt32(19),
+                            BlockRef = reader.IsDBNull(20) ? null : reader.GetString(20),
+                            Verdict = (VerdictKind)reader.GetInt32(21),
+                            Uncertain = reader.GetInt32(22) != 0,
+                        },
+                        int.MaxValue);
+                }
+            }
+
+            using (var edges = CreateCommandLocked())
+            {
+                edges.CommandText =
+                    "SELECT incident_id, from_node_id, to_node_id, relation, evidence_text, weight, " +
+                    "uncertain, edge_time_utc FROM incident_edges " +
+                    "WHERE incident_id IN (";
+
+                if (incidentId is { } edgeIncidentId)
+                {
+                    edges.CommandText += "SELECT @incident_id";
+                    edges.Parameters.AddWithValue("@incident_id", edgeIncidentId);
+                }
+                else
+                {
+                    edges.CommandText +=
+                        "SELECT id FROM incidents ORDER BY last_utc DESC, id DESC" +
+                        (maxCount > 0 && maxCount != int.MaxValue ? " LIMIT @max" : string.Empty);
+
+                    if (maxCount > 0 && maxCount != int.MaxValue)
+                    {
+                        edges.Parameters.AddWithValue("@max", maxCount);
+                    }
+                }
+
+                edges.CommandText += ") ORDER BY id;";
+                using var reader = edges.ExecuteReader();
+
+                while (reader.Read())
+                {
+                    if (!byId.TryGetValue(reader.GetInt64(0), out var incident))
+                    {
+                        continue;
+                    }
+
+                    incident.AddEdge(
+                        new IncidentEdge
+                        {
+                            FromNodeId = reader.GetInt64(1),
+                            ToNodeId = reader.GetInt64(2),
+                            Relation = reader.GetString(3),
+                            EvidenceText = reader.GetString(4),
+                            Weight = reader.GetInt32(5),
+                            Uncertain = reader.GetInt32(6) != 0,
+                            EdgeTimeUtc = ParseTimeOrEmpty(reader.GetString(7)),
+                        },
+                        int.MaxValue);
+                }
+            }
+
+            return incidents;
+        }
+    }
+
+    internal Incident? ReadIncident(long id)
+        => ReadIncidents(1, id).FirstOrDefault();
+
+    internal int IncidentCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                using var command = CreateCommandLocked();
+                command.CommandText = "SELECT COUNT(*) FROM incidents;";
+                return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+        }
+    }
+
+    internal int ClearIncidents()
+    {
+        lock (_gate)
+        {
+            using var transaction = _connection!.BeginTransaction();
+
+            foreach (var table in new[] { "incident_edges", "incident_nodes", "incidents" })
+            {
+                using var command = _connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = $"DELETE FROM {table};";
+                command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+            return 1;
+        }
+    }
+
+    internal void PruneIncidents(DateTime cutoffUtc, int maxRows)
+    {
+        lock (_gate)
+        {
+            using var transaction = _connection!.BeginTransaction();
+            var cutoff = cutoffUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+            foreach (var table in new[] { "incident_edges", "incident_nodes" })
+            {
+                using var command = _connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText =
+                    $"DELETE FROM {table} WHERE incident_id IN (" +
+                    "SELECT id FROM incidents WHERE last_utc < @cutoff);";
+                command.Parameters.AddWithValue("@cutoff", cutoff);
+                command.ExecuteNonQuery();
+            }
+
+            using (var command = _connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "DELETE FROM incidents WHERE last_utc < @cutoff;";
+                command.Parameters.AddWithValue("@cutoff", cutoff);
+                command.ExecuteNonQuery();
+            }
+
+            if (maxRows > 0)
+            {
+                foreach (var table in new[] { "incident_edges", "incident_nodes" })
+                {
+                    using var command = _connection.CreateCommand();
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        $"DELETE FROM {table} WHERE incident_id NOT IN (" +
+                        "SELECT id FROM incidents ORDER BY last_utc DESC, id DESC LIMIT @max);";
+                    command.Parameters.AddWithValue("@max", maxRows);
+                    command.ExecuteNonQuery();
+                }
+
+                using (var command = _connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        "DELETE FROM incidents WHERE id NOT IN (" +
+                        "SELECT id FROM incidents ORDER BY last_utc DESC, id DESC LIMIT @max);";
+                    command.Parameters.AddWithValue("@max", maxRows);
+                    command.ExecuteNonQuery();
+                }
+            }
+
+            transaction.Commit();
+        }
+    }
+
+    private static string FormatTime(DateTime utc)
+        => utc == default
+            ? string.Empty
+            : utc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    private static DateTime ParseTimeOrEmpty(string value)
+        => string.IsNullOrWhiteSpace(value) ? default : ParseTime(value);
 
     // ------------------------------------------------------------------
     // DNS
@@ -793,10 +1245,23 @@ internal sealed class HistoryDatabase : IDisposable
 
     private void EnsureSchemaLocked()
     {
-        using var command = _connection!.CreateCommand();
-        command.CommandText =
-            "PRAGMA journal_mode=DELETE;" +
-            "PRAGMA synchronous=NORMAL;" +
+        using (var pragma = _connection!.CreateCommand())
+        {
+            pragma.CommandText =
+                "PRAGMA journal_mode=DELETE;" +
+                "PRAGMA synchronous=NORMAL;";
+            pragma.ExecuteNonQuery();
+        }
+
+        var version = ReadUserVersionLocked();
+
+        if (version > CurrentSchemaVersion)
+        {
+            throw new InvalidOperationException(
+                $"History database schema {version} is newer than this build ({CurrentSchemaVersion}).");
+        }
+
+        ExecuteSchemaLocked(
             "CREATE TABLE IF NOT EXISTS meta(" +
             "  key TEXT PRIMARY KEY, value TEXT NOT NULL);" +
             "CREATE TABLE IF NOT EXISTS audit_events(" +
@@ -832,10 +1297,85 @@ internal sealed class HistoryDatabase : IDisposable
             "CREATE TABLE IF NOT EXISTS traffic_meta(" +
             "  id INTEGER PRIMARY KEY CHECK (id = 1)," +
             "  started_utc TEXT NOT NULL," +
-            "  saved_utc TEXT NOT NULL);" +
-            "PRAGMA user_version=1;";
+            "  saved_utc TEXT NOT NULL);");
+
+        ExecuteSchemaLocked(IncidentSchemaSql);
+
+        if (version < CurrentSchemaVersion)
+        {
+            using var transaction = _connection!.BeginTransaction();
+            ExecuteSchemaLocked($"PRAGMA user_version={CurrentSchemaVersion};", transaction);
+            transaction.Commit();
+        }
+    }
+
+    private int ReadUserVersionLocked()
+    {
+        using var command = CreateCommandLocked();
+        command.CommandText = "PRAGMA user_version;";
+        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    private void ExecuteSchemaLocked(string sql, SqliteTransaction? transaction = null)
+    {
+        using var command = _connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
         command.ExecuteNonQuery();
     }
+
+    private const string IncidentSchemaSql =
+        "CREATE TABLE IF NOT EXISTS incidents(" +
+        "  id INTEGER PRIMARY KEY," +
+        "  version INTEGER NOT NULL," +
+        "  story INTEGER NOT NULL," +
+        "  title TEXT NOT NULL," +
+        "  status INTEGER NOT NULL," +
+        "  confidence INTEGER NOT NULL," +
+        "  root_pid INTEGER NOT NULL," +
+        "  root_start_utc TEXT NOT NULL," +
+        "  first_utc TEXT NOT NULL," +
+        "  last_utc TEXT NOT NULL," +
+        "  truncated INTEGER NOT NULL DEFAULT 0," +
+        "  dismiss_reason TEXT);" +
+        "CREATE INDEX IF NOT EXISTS ix_incidents_time ON incidents(last_utc);" +
+        "CREATE INDEX IF NOT EXISTS ix_incidents_status ON incidents(status, last_utc);" +
+        "CREATE TABLE IF NOT EXISTS incident_nodes(" +
+        "  id INTEGER PRIMARY KEY," +
+        "  incident_id INTEGER NOT NULL," +
+        "  kind INTEGER NOT NULL," +
+        "  observed_utc TEXT NOT NULL," +
+        "  source_time_utc TEXT," +
+        "  source TEXT NOT NULL," +
+        "  exe_path TEXT," +
+        "  pid INTEGER NOT NULL DEFAULT 0," +
+        "  process_start_utc TEXT," +
+        "  parent_pid INTEGER NOT NULL DEFAULT 0," +
+        "  parent_start_utc TEXT," +
+        "  attribution_exact INTEGER NOT NULL DEFAULT 0," +
+        "  lolbin_rule TEXT," +
+        "  remote TEXT," +
+        "  remote_port INTEGER NOT NULL DEFAULT 0," +
+        "  protocol TEXT," +
+        "  domain TEXT," +
+        "  signature_id TEXT," +
+        "  category TEXT," +
+        "  confidence INTEGER NOT NULL DEFAULT 0," +
+        "  block_ref TEXT," +
+        "  verdict INTEGER NOT NULL DEFAULT 0," +
+        "  uncertain INTEGER NOT NULL DEFAULT 0);" +
+        "CREATE INDEX IF NOT EXISTS ix_incident_nodes_incident ON incident_nodes(incident_id);" +
+        "CREATE TABLE IF NOT EXISTS incident_edges(" +
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT," +
+        "  incident_id INTEGER NOT NULL," +
+        "  from_node_id INTEGER NOT NULL," +
+        "  to_node_id INTEGER NOT NULL," +
+        "  relation TEXT NOT NULL," +
+        "  evidence_text TEXT NOT NULL," +
+        "  weight INTEGER NOT NULL," +
+        "  uncertain INTEGER NOT NULL," +
+        "  edge_time_utc TEXT NOT NULL);" +
+        "CREATE INDEX IF NOT EXISTS ix_incident_edges_incident ON incident_edges(incident_id);";
 
     /// <summary>让普通用户也能只读打开数据库（界面离线查看）。</summary>
     private void TryGrantReadAccess()

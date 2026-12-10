@@ -45,7 +45,7 @@ jobs:
       # Condition="'$(Configuration)' == 'Release'" 里。
       # 上面那句 `dotnet restore` 没带 -c，是按 Debug 配置还原的 —— 那次还原里
       # 没有 win-x64 相关的资产。如果这里再写 --no-restore，就会报：
-      #   NETSDK1047: Assets file ... doesn't have a target for 'net10.0-windows/win-x64'
+      #   NETSDK1047: Assets file ... doesn't have a target for 'net10.0-windows10.0.19041.0/win-x64'
       #
       # 加上 -c Release 让 dotnet build 自己按 Release 配置重新还原一次，问题就没了。
       - name: 构建（Release）
@@ -54,7 +54,7 @@ jobs:
       - name: 校验版本提交号
         shell: pwsh
         run: |
-          $exe = 'src\WinAppGuard\bin\Release\net10.0-windows\win-x64\WinAppGuard.exe'
+          $exe = 'src\WinAppGuard\bin\Release\net10.0-windows10.0.19041.0\win-x64\WinAppGuard.exe'
           $product = (Get-Item $exe).VersionInfo.ProductVersion
           $sha = git rev-parse --short HEAD
           if ($product -notmatch [regex]::Escape("+$sha")) {

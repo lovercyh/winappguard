@@ -23,12 +23,12 @@ public sealed class PayloadCatalogTests
     }
 
     [Fact]
-    public void CatalogHasTwentyTwoRequestAndNineResponseTypes()
+    public void CatalogHasTwentyThreeRequestAndNineResponseTypes()
     {
-        Assert.Equal(22, PayloadCatalog.RequestTypes.Count);
+        Assert.Equal(23, PayloadCatalog.RequestTypes.Count);
         Assert.Equal(9, PayloadCatalog.ResponseTypes.Count);
         Assert.Equal(
-            22,
+            23,
             PayloadCatalog.RequestTypes.Distinct().Count());
         Assert.Equal(
             9,
@@ -66,6 +66,29 @@ public sealed class PayloadCatalogTests
         Assert.Equal(
             typeof(QueryView),
             PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.StopLanScan));
+    }
+
+    [Fact]
+    public void IncidentCommandsMapToIncidentCommand()
+    {
+        Assert.Equal(
+            typeof(IncidentCommand),
+            PayloadCatalog.RequestTypeFor(ServiceProtocol.Commands.QueryIncident));
+        Assert.Equal(
+            typeof(IncidentCommand),
+            PayloadCatalog.RequestTypeFor(ServiceProtocol.Commands.IncidentVerdict));
+        Assert.Equal(
+            typeof(IncidentCommand),
+            PayloadCatalog.RequestTypeFor(ServiceProtocol.Commands.IncidentConfigure));
+        Assert.Equal(
+            typeof(QueryView),
+            PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.QueryIncidents));
+        Assert.Equal(
+            typeof(QueryView),
+            PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.IncidentVerdict));
+        Assert.Equal(
+            typeof(QueryView),
+            PayloadCatalog.ResponseTypeFor(ServiceProtocol.Commands.IncidentConfigure));
     }
 
     [Fact]

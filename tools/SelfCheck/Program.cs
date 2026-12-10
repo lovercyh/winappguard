@@ -1443,8 +1443,30 @@ internal static class Program
     /// 注意：它会把窗体真的显示出来一小会儿（布局要显示过才算得准），然后立刻关掉。
     /// 这是本工具唯一会弹窗的模式。
     /// </summary>
+    private static void ApplySelfCheckTheme()
+    {
+        if (!string.Equals(
+                Environment.GetEnvironmentVariable("WAG_SELFCHECK_DARK"),
+                "1",
+                StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            Application.SetColorMode(SystemColorMode.Dark);
+            ThemePalette.SetDarkMode(Application.IsDarkModeEnabled);
+        }
+        catch (Exception)
+        {
+            // 旧系统不支持时保持默认浅色。
+        }
+    }
+
     private static void RunUiCheck()
     {
+        ApplySelfCheckTheme();
         var results = new List<(string Title, bool Passed)>();
 
         W("################################################################");
@@ -1631,6 +1653,7 @@ internal static class Program
     /// </summary>
     private static void RunRenderDocs()
     {
+        ApplySelfCheckTheme();
         W("################################################################");
         W("#   生成 README 用的界面截图（离线 / 不需要管理员 / 不碰系统）    #");
         W("################################################################");

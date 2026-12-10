@@ -16,8 +16,8 @@
     <AssemblyName>WinAppGuard.Core</AssemblyName>
     <RootNamespace>WinAppGuard</RootNamespace>
 
-    <Version>6.5.4</Version>
-    <FileVersion>6.5.4</FileVersion>
+    <Version>6.6.0</Version>
+    <FileVersion>6.6.0</FileVersion>
     <Company>lovercyh</Company>
     <Copyright>Copyright © 2026 lovercyh</Copyright>
 

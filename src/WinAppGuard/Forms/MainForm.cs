@@ -48,29 +48,29 @@ public partial class MainForm : Form
     /// 签名有严重问题的行底色：签名被篡改、证书已过期/被吊销、证书链不受信任。
     /// 这些都是「真有问题」，用红色。
     /// </summary>
-    private static readonly Color SignatureProblemRowColor = Color.FromArgb(255, 212, 212);
+    private static Color SignatureProblemRowColor => ThemePalette.SignatureProblemRow;
 
     /// <summary>
     /// 未签名程序的行底色：黄色。
     /// 黄色表示「需要留意」，不是「有错误」—— 很多正经的免费/开源工具都没买签名证书。
     /// </summary>
-    private static readonly Color UnsignedRowColor = Color.FromArgb(255, 240, 184);
+    private static Color UnsignedRowColor => ThemePalette.UnsignedRow;
 
     /// <summary>已被本工具阻止的行底色。蓝色表示「你的操作」，不是风险。</summary>
-    private static readonly Color BlockedRowColor = Color.FromArgb(221, 234, 251);
+    private static Color BlockedRowColor => ThemePalette.BlockedRow;
 
     /// <summary>
     /// 6.4：文件信誉命中恶意样本时的整行底色。
     /// 比签名问题更醒目，优先级也更高 —— 本地库、MalwareBazaar 或 YARAify 任一报毒都算。
     /// </summary>
-    private static readonly Color MaliciousReputationRowColor = Color.FromArgb(255, 128, 128);
+    private static Color MaliciousReputationRowColor => ThemePalette.MaliciousReputationRow;
 
     /// <summary>
     /// 6.4.3：YARA-only 命中的低置信提示色。
     /// YARAify 里大量规则是反调试、Go 二进制、TLS 回调等通用启发式，
     /// 正常签名文件也会命中；用琥珀色提示，不标红。
     /// </summary>
-    private static readonly Color LowConfidenceReputationRowColor = Color.FromArgb(255, 236, 179);
+    private static Color LowConfidenceReputationRowColor => ThemePalette.LowConfidenceReputationRow;
 
     /// <summary>
     /// 本次启动是否由「开机自启」拉起（命令行带 --autostart）。
@@ -361,6 +361,17 @@ public partial class MainForm : Form
         _suppressInitialShow = isAutostart;
 
         InitializeComponent();
+        InitializeAppearanceSettings();
+        ToastService.Activated += OnToastActivated;
+        Shown += (_, _) =>
+        {
+            var pending = ToastService.TakePending() ?? ToastService.TryReadForwardedActivation();
+
+            if (pending is not null)
+            {
+                HandleToastActivation(pending);
+            }
+        };
 
         // 到期检查用独立定时器（理由见字段说明）。
         _expiryTimer.Interval = AppConstants.ExpiredRuleCheckIntervalMs;
@@ -374,6 +385,7 @@ public partial class MainForm : Form
         InitializeTrafficPage();
         InitializeIdsPage();
         InitializeNetworkDetectionPage();
+        InitializeIncidentsPage();
         InitializeAntiScanPage();
         InitializeHealthPage();
         InitializeProgramProfilePage();
@@ -385,6 +397,9 @@ public partial class MainForm : Form
         // 3.2：把 Designer 里的中文静态文案换成英文（如果当前语言是英文）。
         ControlLocalizer.Apply(this);
         ControlLocalizer.ApplyTray(_trayMenu, _trayIcon);
+
+        // 6.6.0：深色模式下清掉 DataGridView / TabControl / GroupBox 的原生白边。
+        ThemePalette.Apply(this);
 
         // 列宽用「预览线」拖动（自带的实时拖动在慢机器上会卡，见 GridColumnResizer）。
         _columnResizer = new GridColumnResizer(_connectionGrid);
@@ -620,6 +635,8 @@ public partial class MainForm : Form
 
         // 真正退出：停掉统一页面刷新调度器（采集在服务里，不随界面退出停止）。
         _uiScheduler?.Dispose();
+        _incidentNotifyTimer?.Stop();
+        _incidentNotifyTimer?.Dispose();
         _uiCancellation.Cancel();
         _auditStore.Dispose();
         _history.Dispose();
@@ -1297,7 +1314,7 @@ public partial class MainForm : Form
             {
                 // 状态栏的规则条数也要跟着走：以前只在启动时探一次，新建规则后一直显示旧数字。
                 _serviceStatusLabel.Text = Localizer.F("服务：运行中 · {0} 条规则", _appGuardRules.Count);
-                _serviceStatusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+                _serviceStatusLabel.ForeColor = ThemePalette.Success;
                 _serviceStatusLabel.IsLink = false;
             }
 
@@ -5246,12 +5263,12 @@ public partial class MainForm : Form
             {
                 case AutoStartState.Enabled:
                     _autostartStatusLabel.Text = Localizer.T("当前状态：已开启");
-                    _autostartStatusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+                    _autostartStatusLabel.ForeColor = ThemePalette.Success;
                     break;
 
                 case AutoStartState.Misconfigured:
                     _autostartStatusLabel.Text = Localizer.T("当前状态：已开启，但任务指向的不是当前程序");
-                    _autostartStatusLabel.ForeColor = Color.FromArgb(191, 87, 0);
+                    _autostartStatusLabel.ForeColor = ThemePalette.Warning;
                     break;
 
                 default:
@@ -5273,7 +5290,7 @@ public partial class MainForm : Form
         {
             LocalLog.Error(LocalLog.Pick("读取开机自启状态失败", "Failed to read the auto-start status."), ex);
             _autostartStatusLabel.Text = Localizer.T("当前状态：读取失败");
-            _autostartStatusLabel.ForeColor = Color.Firebrick;
+            _autostartStatusLabel.ForeColor = ThemePalette.Danger;
             _autostartDetailLabel.Text = ex.Message;
             _taskXmlBox.Text = string.Empty;
             _enableAutostartButton.Enabled = true;
@@ -5522,6 +5539,14 @@ public partial class MainForm : Form
         {
             LocalLog.Info(LocalLog.Pick("收到另一个实例的请求，把主窗口显示出来。", "Another instance asked to show the main window."));
             ShowMainWindow();
+
+            var activation = ToastService.TryReadForwardedActivation();
+
+            if (activation is not null)
+            {
+                HandleToastActivation(activation);
+            }
+
             return;
         }
 
@@ -6080,7 +6105,7 @@ public partial class MainForm : Form
                 };
 
                 _serviceStatusLabel.Text = Localizer.T(text);
-                _serviceStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
+                _serviceStatusLabel.ForeColor = ThemePalette.Warning;
                 _serviceStatusLabel.IsLink = false;
                 _serviceStatusLabel.ToolTipText = Localizer.T(tooltip);
 
@@ -6109,7 +6134,7 @@ public partial class MainForm : Form
             _serviceStatusLabel.Text = Localizer.T(installed
                 ? "服务：未运行（离线模式）—— 点击启动"
                 : "服务：未运行（离线模式）");
-            _serviceStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
+            _serviceStatusLabel.ForeColor = ThemePalette.Warning;
             _serviceStatusLabel.IsLink = installed;
             _serviceStatusLabel.ToolTipText = detail
                 ?? Localizer.T(installed
@@ -6176,7 +6201,7 @@ public partial class MainForm : Form
 
         _serviceStatusLabel.Text =
             Localizer.F("服务：运行中 · {0} 条规则", status.BlockRuleCount + status.AllowRuleCount);
-        _serviceStatusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+        _serviceStatusLabel.ForeColor = ThemePalette.Success;
         _serviceStatusLabel.IsLink = false;
         _serviceStatusLabel.ToolTipText = Localizer.IsEnglish
             ? $"Service version {status.ServiceVersion}, protocol v{status.ProtocolVersion}.\n" +
@@ -6249,6 +6274,12 @@ public partial class MainForm : Form
         _strictModeDetailLabel.MaximumSize = new Size(width - 60, 0);
 
         _autostartPanel.Width = width;
+
+        if (_appearancePanel is not null)
+        {
+            _appearancePanel.Width = width;
+        }
+
         _privacyPanel.Width = width;
         _strictModePanel.Width = width;
         _taskXmlPanel.Width = width;

@@ -93,7 +93,7 @@ public sealed partial class MainForm
                 "Npcap：版本过旧（{0}，点击升级到 {1}）",
                 installedVersion ?? "?",
                 NpcapInstaller.Version);
-            _npcapStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
+            _npcapStatusLabel.ForeColor = ThemePalette.Warning;
             _npcapStatusLabel.IsLink = true;
             _npcapStatusLabel.ToolTipText = Localizer.F(
                 "当前 Npcap 版本过旧，抓包功能已停用。点击用随包官方安装程序覆盖升级到 {0}（会弹一次 UAC）。",
@@ -107,7 +107,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.Text = version is null
                 ? Localizer.T("Npcap：已连接")
                 : Localizer.F("Npcap：已连接（{0}）", version);
-            _npcapStatusLabel.ForeColor = Color.FromArgb(0, 120, 0);
+            _npcapStatusLabel.ForeColor = ThemePalette.Success;
             _npcapStatusLabel.IsLink = false;
             _npcapStatusLabel.ToolTipText = Localizer.T("WAG 正在通过 Npcap 抓包检测");
             return;
@@ -116,7 +116,7 @@ public sealed partial class MainForm
         if (!installed)
         {
             _npcapStatusLabel.Text = Localizer.T("Npcap：未连接（点击安装）");
-            _npcapStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
+            _npcapStatusLabel.ForeColor = ThemePalette.Warning;
             _npcapStatusLabel.IsLink = true;
             _npcapStatusLabel.ToolTipText = Localizer.T(
                 "反端口扫描需要 Npcap。点击后用随包官方安装程序安装（会弹一次 UAC）。");
@@ -135,14 +135,14 @@ public sealed partial class MainForm
         if (!serviceOnline)
         {
             _npcapStatusLabel.Text = Localizer.T("Npcap：未连接（服务离线）");
-            _npcapStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
+            _npcapStatusLabel.ForeColor = ThemePalette.Warning;
             _npcapStatusLabel.IsLink = false;
             _npcapStatusLabel.ToolTipText = Localizer.T("防护服务没有运行，无法连接 Npcap。请先启动服务。");
             return;
         }
 
         _npcapStatusLabel.Text = Localizer.T("Npcap：未连接（点击重试）");
-        _npcapStatusLabel.ForeColor = Color.FromArgb(150, 90, 0);
+        _npcapStatusLabel.ForeColor = ThemePalette.Warning;
         _npcapStatusLabel.IsLink = true;
         _npcapStatusLabel.ToolTipText = Localizer.T("Npcap 已安装，但采集没有运行：点击让服务重新连接。");
     }
@@ -390,7 +390,7 @@ public sealed partial class MainForm
             Width = 1000,
             Height = 20,
             Visible = false,
-            ForeColor = Color.FromArgb(191, 87, 0),
+            ForeColor = ThemePalette.Warning,
             Text = Localizer.T("反端口扫描只检测入站 TCP SYN，不读载荷、不阻断已有连接；自动封禁默认关闭。"),
             AutoEllipsis = true,
         };
@@ -558,7 +558,7 @@ public sealed partial class MainForm
         _antiSplit.Panel2.Controls.Add(_antiBlockGrid);
 
         // 4.2：防护页改成三子标签；原有扫描内容放进 _tabScan，IDS 页迁移进来。
-        _protectionTabs = new TabControl
+        _protectionTabs = new ThemedTabControl
         {
             Dock = DockStyle.Fill,
             Name = "_protectionTabs",

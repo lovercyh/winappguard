@@ -919,7 +919,7 @@ public sealed partial class MainForm
 
         if (row.Kind == "拦截")
         {
-            e.CellStyle.ForeColor = Color.FromArgb(180, 30, 30);
+            e.CellStyle.ForeColor = ThemePalette.Danger;
         }
     }
 

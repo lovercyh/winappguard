@@ -82,7 +82,7 @@ public sealed partial class MainForm
             AutoGenerateColumns = false,
             RowHeadersVisible = false,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            BackgroundColor = Color.White,
+            BackgroundColor = SystemColors.Window,
         };
 
         AddLanDeviceColumn(Localizer.T("设备名"), nameof(LanDeviceRow.Name), 170);
@@ -135,7 +135,7 @@ public sealed partial class MainForm
             AutoGenerateColumns = false,
             RowHeadersVisible = false,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            BackgroundColor = Color.White,
+            BackgroundColor = SystemColors.Window,
         };
 
         AddLanTrustedColumn("MAC", nameof(LanTrustedRow.Mac), 150);

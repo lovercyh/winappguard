@@ -69,7 +69,7 @@ internal sealed class FolderRuleBatchForm : Form
 
         _warningLabel.Location = new Point(12, y);
         _warningLabel.Size = new Size(856, 58);
-        _warningLabel.ForeColor = Color.FromArgb(180, 60, 0);
+        _warningLabel.ForeColor = ThemePalette.Warning;
         _warningLabel.Text = IsAllow
             ? T(
                 "⚠ 把整个文件夹加入白名单，会让其中所有 exe 都能联网。\r\n" +

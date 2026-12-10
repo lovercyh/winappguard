@@ -58,7 +58,7 @@ public sealed partial class MainForm
             Width = 1000,
             Height = 20,
             Visible = false,
-            ForeColor = Color.FromArgb(191, 87, 0),
+            ForeColor = ThemePalette.Warning,
             Text = "只告警、不自动拦截：可选中告警后手动拦截远端或程序。",
             AutoEllipsis = true,
         };

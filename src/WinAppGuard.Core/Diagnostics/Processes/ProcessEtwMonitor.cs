@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using WinAppGuard.Core;
 using WinAppGuard.Core.Diagnostics;
 
 namespace WinAppGuard.Core.Diagnostics.Processes;
@@ -54,6 +55,12 @@ internal sealed class ProcessEtwMonitor : IDisposable
     internal string? LastError => _lastError;
 
     internal DateTime? LastEventUtc => _lastEventUtc;
+
+    /// <summary>6.6.0：进程启动事件；参数为表项和事件时间。</summary>
+    internal Action<ProcessTraceEntry, DateTime>? ProcessStarted { get; set; }
+
+    /// <summary>6.6.0：进程停止事件。</summary>
+    internal Action<int, DateTime>? ProcessStopped { get; set; }
 
     internal bool Start()
     {
@@ -120,6 +127,7 @@ internal sealed class ProcessEtwMonitor : IDisposable
                 if (pid > 0)
                 {
                     _table.AddStop(pid, timestamp);
+                    NotifySafely(() => ProcessStopped?.Invoke(pid, timestamp));
                     Interlocked.Increment(ref _eventsSeen);
                     Interlocked.Exchange(ref _consecutiveParseFailures, 0);
                     _lastEventUtc = timestamp;
@@ -147,7 +155,7 @@ internal sealed class ProcessEtwMonitor : IDisposable
                 return;
             }
 
-            _table.AddStart(new ProcessTraceEntry
+            var entry = new ProcessTraceEntry
             {
                 Pid = pidStart,
                 ParentPid = parentPid,
@@ -156,9 +164,13 @@ internal sealed class ProcessEtwMonitor : IDisposable
                 ServiceInstance = ParseServiceInstance(imagePath, commandLine),
                 LolbinRule = LolbinMatcher.Match(imagePath, commandLine),
                 StartUtc = timestamp,
-            });
+                LastEventUtc = timestamp,
+            };
 
-            if (LolbinMatcher.Match(imagePath, commandLine) is not null)
+            _table.AddStart(entry);
+            NotifySafely(() => ProcessStarted?.Invoke(entry, timestamp));
+
+            if (entry.LolbinRule is not null)
             {
                 Interlocked.Increment(ref _lolbinMatches);
             }
@@ -235,6 +247,18 @@ internal sealed class ProcessEtwMonitor : IDisposable
         var end = rest.IndexOf(' ');
 
         return end < 0 ? rest : rest[..end];
+    }
+
+    private static void NotifySafely(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            LocalLog.Warning("[WAG-PROC-ETW-002] Process event callback failed.", ex);
+        }
     }
 
     private static DateTime ToUtc(long timestamp)

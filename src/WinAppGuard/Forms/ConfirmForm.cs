@@ -229,7 +229,7 @@ public sealed class ConfirmForm : Form
                 Text = string.Join(Environment.NewLine, warnings.Select(w => "· " + w)),
                 AutoSize = true,
                 MaximumSize = new Size(ContentWidth, 0),
-                ForeColor = Color.FromArgb(191, 87, 0),
+                ForeColor = ThemePalette.Warning,
                 Margin = new Padding(0, 14, 0, 0),
             }, 0, row);
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));

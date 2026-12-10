@@ -10,8 +10,11 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.5.4**
+> **Current release: 6.6.0**
 >
+> - Incident chains link processes, network flows, DNS, alerts and blocks into an explainable attack story.
+> - Dark mode and interactive Windows Toast notifications; dark mode applies after a restart.
+> - Three stories: script/macro delivery, LOLBin C2 and block evasion; verdict, block, trust and temporary block actions.
 > - Stability fixes: bounded LAN runtime state, batched profile writes, safer process eviction, and DNS TTL now survives traffic sampling.
 > - Trusted devices, IOC reloads, process attribution and SQLite history are hardened; migration or corruption no longer drops data.
 > - Audit and DNS have independent retention settings: 1/3/7/30 days, or "up to 5000 rows".
@@ -34,6 +37,7 @@ WinAppGuard does not make you browse a program list. It shows the **connections 
 - **Audit / DNS**: connections, blocks and DNS queries with independent retention; readable offline.
 - **New-program alerts**: first-seen programs, block or whitelist; automatic blocking is off by default.
 - **Network attack detection / IDS**: passive Suricata + ET Open + ThreatFox, alert-only with manual temporary blocks.
+- **Incident chains**: link process starts, outbound flows, DNS, alerts and blocks into an explainable story; mark false positives, block, trust or temporarily block.
 - **LAN / config checks**: ARP, DHCP, IPv6 neighbors, DNS servers, hosts/proxy and name-resolution changes.
 - **Diagnostics and CLI**: one-click diagnostic bundle; read-only status/connection/DNS/rule queries with `--json`.
 

@@ -20,6 +20,7 @@ public sealed partial class MainForm
         new ConfigIntegrityPage(this).Register(_uiScheduler);
         new IdsPage(this).Register(_uiScheduler);
         new NetworkDetectionPage(this).Register(_uiScheduler);
+        new IncidentsPage(this).Register(_uiScheduler);
     }
 
     private sealed class ConnectionsPage : PageBase
@@ -260,5 +261,25 @@ public sealed partial class MainForm
             _owner.RefreshNetworkDetection();
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class IncidentsPage : PageBase
+    {
+        private readonly MainForm _owner;
+
+        internal IncidentsPage(MainForm owner)
+            : base("incidents", IncidentRefreshIntervalMs)
+        {
+            _owner = owner;
+        }
+
+        internal override bool IsVisible
+            => _owner._tabControl.SelectedTab == _owner._tabIncidents;
+
+        internal override bool IsAutoRefreshEnabled
+            => _owner._incidentAutoRefreshCheckBox.Checked;
+
+        internal override Task RefreshAsync()
+            => _owner.RefreshIncidentsAsync();
     }
 }

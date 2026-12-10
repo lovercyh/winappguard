@@ -14,8 +14,8 @@ namespace WinAppGuard.Forms;
 /// </summary>
 internal sealed class TrafficChart : Control
 {
-    private static readonly Color InboundColor = Color.FromArgb(31, 119, 180);
-    private static readonly Color OutboundColor = Color.FromArgb(217, 119, 24);
+    private static Color InboundColor => ThemePalette.ChartInbound;
+    private static Color OutboundColor => ThemePalette.ChartOutbound;
 
     private long[] _in = Array.Empty<long>();
     private long[] _out = Array.Empty<long>();
@@ -24,7 +24,7 @@ internal sealed class TrafficChart : Control
     {
         DoubleBuffered = true;
         ResizeRedraw = true;
-        BackColor = SystemColors.Window;
+        BackColor = ThemePalette.ChartBackground;
         MinimumSize = new Size(200, 80);
         TabStop = false;
     }
@@ -91,7 +91,7 @@ internal sealed class TrafficChart : Control
             if (value > max) max = value;
         }
 
-        using var gridPen = new Pen(Color.FromArgb(230, 230, 230));
+        using var gridPen = new Pen(ThemePalette.ChartGrid);
 
         using var labelBrush = new SolidBrush(SystemColors.GrayText);
         using var labelFont = new Font("Microsoft YaHei UI", 7.5F);

@@ -17,14 +17,14 @@
     （产品负责人在虚拟机里实测后认可了这个代价）。
   -->
   <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
 
     <AssemblyName>WinAppGuard</AssemblyName>
     <RootNamespace>WinAppGuard</RootNamespace>
 
-    <Version>6.5.4</Version>
-    <FileVersion>6.5.4</FileVersion>
+    <Version>6.6.0</Version>
+    <FileVersion>6.6.0</FileVersion>
     <AssemblyTitle>WinAppGuard</AssemblyTitle>
     <Product>WinAppGuard — Windows 开源防火墙</Product>
     <Description>通过管理 Windows 防火墙规则来阻止或允许指定程序联网。本程序自身不拦截任何流量、不访问网络、不上传任何数据。</Description>
@@ -73,6 +73,10 @@
     <ProjectReference Include="..\WinAppGuard.Core\WinAppGuard.Core.csproj" />
     <!-- IPC 契约（服务与界面共用）。 -->
     <ProjectReference Include="..\WinAppGuard.Contracts\WinAppGuard.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
   </ItemGroup>
 
   <ItemGroup>

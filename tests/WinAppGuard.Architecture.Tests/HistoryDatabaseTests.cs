@@ -1,5 +1,6 @@
 using WinAppGuard.Core.Audit;
 using WinAppGuard.Core.Diagnostics;
+using WinAppGuard.Core.Diagnostics.Incidents;
 using WinAppGuard.Core.Diagnostics.Traffic;
 using WinAppGuard.Core.Storage;
 
@@ -338,6 +339,130 @@ public sealed class HistoryDatabaseTests
         finally
         {
             Cleanup(directory);
+        }
+    }
+
+    [Fact]
+    public void IncidentAppendReadAndClear()
+    {
+        var path = TempDatabasePath();
+        var time = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+
+        try
+        {
+            using var database = new HistoryDatabase(path);
+            var incident = new Incident
+            {
+                Id = 42,
+                Story = StoryKind.ScriptDelivery,
+                Title = "test incident",
+                Confidence = 80,
+                Root = new IncidentProcessIdentity(100, time),
+                FirstUtc = time,
+                LastUtc = time.AddSeconds(5),
+            };
+
+            var process = new EvidenceNode
+            {
+                Id = 1,
+                Kind = EvidenceKind.Process,
+                ObservedUtc = time,
+                Source = "test",
+                ExePath = @"C:\Office\WINWORD.EXE",
+                Pid = 100,
+                ProcessStartUtc = time,
+                AttributionExact = true,
+                Confidence = 70,
+            };
+            var connection = new EvidenceNode
+            {
+                Id = 2,
+                Kind = EvidenceKind.Connection,
+                ObservedUtc = time.AddSeconds(5),
+                Source = "test",
+                Remote = "203.0.113.9",
+                RemotePort = 443,
+                Protocol = "TCP",
+                Confidence = 50,
+            };
+
+            EvidenceNode? added = incident.AddNode(process, 200);
+            EvidenceNode? addedConnection = incident.AddNode(connection, 200);
+            Assert.NotNull(added);
+            Assert.NotNull(addedConnection);
+
+            incident.AddEdge(new IncidentEdge
+            {
+                FromNodeId = process.Id,
+                ToNodeId = connection.Id,
+                Relation = "connected",
+                EvidenceText = "test",
+                Weight = 20,
+                EdgeTimeUtc = time.AddSeconds(5),
+            }, 500);
+
+            database.AppendIncident(incident);
+
+            Assert.Equal(1, database.IncidentCount);
+
+            var loaded = Assert.Single(database.ReadIncidents(10));
+            Assert.Equal(42, loaded.Id);
+            Assert.Equal(StoryKind.ScriptDelivery, loaded.Story);
+            Assert.Equal(2, loaded.Nodes.Count);
+            Assert.Single(loaded.Edges);
+            Assert.Equal("203.0.113.9", loaded.Nodes.Single(node => node.Kind == EvidenceKind.Connection).Remote);
+
+            var singleLoaded = database.ReadIncident(42);
+            Assert.NotNull(singleLoaded);
+            Assert.Equal(2, singleLoaded!.Nodes.Count);
+            Assert.Null(database.ReadIncident(999));
+
+            database.ClearIncidents();
+            Assert.Equal(0, database.IncidentCount);
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
+
+    [Fact]
+    public void SchemaUpgradesVersionOneToTwo()
+    {
+        var path = TempDatabasePath();
+        var directory = Path.GetDirectoryName(path)!;
+
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}"))
+            {
+                connection.Open();
+
+                using var command = connection.CreateCommand();
+                command.CommandText =
+                    "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);" +
+                    "CREATE TABLE audit_events(id INTEGER PRIMARY KEY, time_utc TEXT NOT NULL, kind INTEGER NOT NULL, process_path TEXT NOT NULL DEFAULT '', remote_address TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL);" +
+                    "CREATE TABLE dns_events(id INTEGER PRIMARY KEY, time_utc TEXT NOT NULL, pid INTEGER NOT NULL, process_path TEXT, process_name TEXT NOT NULL, query_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', event_id INTEGER NOT NULL);" +
+                    "CREATE TABLE traffic_programs(key TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT, is_path_known INTEGER NOT NULL, pid INTEGER NOT NULL, tcp_in INTEGER NOT NULL, tcp_out INTEGER NOT NULL, udp_in INTEGER NOT NULL, udp_out INTEGER NOT NULL, other_in INTEGER NOT NULL, other_out INTEGER NOT NULL, packets_in INTEGER NOT NULL, packets_out INTEGER NOT NULL, last_seen_utc TEXT);" +
+                    "CREATE TABLE traffic_meta(id INTEGER PRIMARY KEY CHECK (id = 1), started_utc TEXT NOT NULL, saved_utc TEXT NOT NULL);" +
+                    "PRAGMA user_version=1;";
+                command.ExecuteNonQuery();
+            }
+
+            using var database = new HistoryDatabase(path);
+            Assert.Equal(0, database.IncidentCount);
+
+            using var check = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}");
+            check.Open();
+            using var version = check.CreateCommand();
+            version.CommandText = "PRAGMA user_version;";
+            Assert.Equal(2, Convert.ToInt32(version.ExecuteScalar()));
+        }
+        finally
+        {
+            Cleanup(path);
         }
     }
 

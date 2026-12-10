@@ -37,7 +37,7 @@ public sealed partial class MainForm
             AutoGenerateColumns = false,
             RowHeadersVisible = false,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            BackgroundColor = Color.White,
+            BackgroundColor = SystemColors.Window,
         };
 
         _profileGrid.Columns.Add(new DataGridViewTextBoxColumn

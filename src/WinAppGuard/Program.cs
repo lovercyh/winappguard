@@ -46,6 +46,9 @@ internal static class Program
         // 命令行模式则要**留着**控制台 —— 那正是输出要走的地方。
         NativeMethods.FreeConsole();
 
+        // 6.6.0：Toast 激活需要在单实例判断前挂上，冷启动时才能把动作转给已有实例。
+        ToastService.Initialize();
+
         // 2.5) 3.2/3.3：先确定界面语言，后面的日志也按这个语言写。
         Localizer.Initialize(UiState.Load().Language);
         LocalLog.English = Localizer.IsEnglish;
@@ -62,6 +65,16 @@ internal static class Program
             // 但被开机自启拉起时不要弹窗 —— 那种情况下冒出来一个窗口是打扰。
             if (!IsAutostart)
             {
+                if (ToastService.WasActivatedForThisProcess())
+                {
+                    var activation = ToastService.WaitForPending(TimeSpan.FromSeconds(2));
+
+                    if (activation is not null)
+                    {
+                        ToastService.ForwardToRunningInstance(activation);
+                    }
+                }
+
                 SingleInstance.RequestShowMainWindow();
             }
 
@@ -95,6 +108,21 @@ internal static class Program
 
         // 5) 启动界面。
         ApplicationConfiguration.Initialize();
+
+        // 6.6.0：深色模式必须在创建任何窗口之前设置；切换后要求重启。
+        try
+        {
+            Application.SetColorMode(AppSettings.Load().DarkModeEnabled
+                ? SystemColorMode.Dark
+                : SystemColorMode.System);
+        }
+        catch (Exception ex)
+        {
+            LocalLog.Warning("[WAG-UI-THEME-001] Failed to apply the color mode.", ex);
+        }
+
+        ThemePalette.SetDarkMode(Application.IsDarkModeEnabled);
+
         Application.Run(new MainForm(IsAutostart));
         return 0;
     }

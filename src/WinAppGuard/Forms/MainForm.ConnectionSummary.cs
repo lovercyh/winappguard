@@ -93,7 +93,7 @@ public sealed partial class MainForm
 
         _connectionSummaryGrid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Color.FromArgb(245, 247, 250),
+            BackColor = ThemePalette.GridAlternatingRow,
         };
 
         AddColumn(_connectionSummaryGrid, "程序名", nameof(ConnectionSummaryItem.ProcessName), 120, sortable: true);

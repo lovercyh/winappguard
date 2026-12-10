@@ -828,6 +828,7 @@ internal sealed class RuleHandlers
         }
 
         SaveSnapshotNow();
+        IncidentHost.PublishProgramBlock(path, "user rule", removed: action.Value != FirewallAction.Block);
         ServiceLog.Operation("WAG-RULE-001", $"Rule {(action.Value == FirewallAction.Block ? "block" : "allow")}: {path} ({name}).");
 
         var result = new WriteResult { Ok = true, Affected = 1 };

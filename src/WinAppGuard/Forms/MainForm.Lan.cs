@@ -236,7 +236,7 @@ public sealed partial class MainForm
         _lanGatewayGrid.SelectionChanged += (_, _) => UpdateLanButtons();
         _lanDhcpGrid.SelectionChanged += (_, _) => UpdateLanButtons();
 
-        _lanTabs = new TabControl
+        _lanTabs = new ThemedTabControl
         {
             Dock = DockStyle.Fill,
             Name = "_lanTabs",

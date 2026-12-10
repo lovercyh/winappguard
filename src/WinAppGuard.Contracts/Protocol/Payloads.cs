@@ -211,6 +211,18 @@ public sealed class ClearOnly : RequestPayload
     public string? Scope { get; set; }
 }
 
+/// <summary>6.6.0：事件链详情 / 裁决请求。</summary>
+public sealed class IncidentCommand : RequestPayload
+{
+    public long IncidentId { get; set; }
+
+    public string? IncidentVerdict { get; set; }
+
+    public string? IncidentVerdictReason { get; set; }
+
+    public WinAppGuard.Contracts.IncidentSettingsDto? IncidentSettings { get; set; }
+}
+
 public sealed class Rebaseline : RequestPayload
 {
     public string? Scope { get; set; }
@@ -425,6 +437,16 @@ public sealed class QueryView : ResponsePayload
     public WinAppGuard.Contracts.TrafficStatusDto? TrafficStatus { get; set; }
 
     public WinAppGuard.Contracts.TrafficSeriesDto? TrafficSeries { get; set; }
+
+    // ---- 6.6.0 事件链 ----
+
+    public List<WinAppGuard.Contracts.IncidentDto>? Incidents { get; set; }
+
+    public WinAppGuard.Contracts.IncidentDto? Incident { get; set; }
+
+    public WinAppGuard.Contracts.IncidentStatusDto? IncidentStatus { get; set; }
+
+    public WinAppGuard.Contracts.IncidentSettingsDto? IncidentSettings { get; set; }
 }
 
 /// <summary>查询结果的附加元数据。</summary>

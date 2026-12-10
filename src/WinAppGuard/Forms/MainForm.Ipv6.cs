@@ -195,7 +195,7 @@ public sealed partial class MainForm
         AddLanColumn(_ipv6EventGrid, Localizer.T("网卡"), nameof(LanEventRow.Adapter), 140);
         AddLanColumn(_ipv6EventGrid, Localizer.T("详情"), nameof(LanEventRow.Detail), 320, fill: true);
 
-        _ipv6EndpointTabs = new TabControl
+        _ipv6EndpointTabs = new ThemedTabControl
         {
             Dock = DockStyle.Fill,
             Name = "_ipv6EndpointTabs",

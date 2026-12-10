@@ -201,7 +201,7 @@ internal sealed class NetworkDetectionSettingsForm : Form
         layout.Controls.Add(new Label
         {
             AutoSize = true,
-            ForeColor = Color.FromArgb(150, 90, 0),
+            ForeColor = ThemePalette.Warning,
             MaximumSize = new Size(440, 0),
             Margin = new Padding(0, 12, 0, 0),
             Text = Localizer.T(

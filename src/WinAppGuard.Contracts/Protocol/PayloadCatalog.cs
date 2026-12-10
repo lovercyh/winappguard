@@ -23,6 +23,7 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.QueryConfigIntegrity
             or ServiceProtocol.Commands.QueryNameResolution
             or ServiceProtocol.Commands.QueryTraffic
+            or ServiceProtocol.Commands.QueryIncidents
             or ServiceProtocol.Commands.PurgeExpiredRules
             => typeof(EmptyPayload),
 
@@ -118,6 +119,10 @@ public static class PayloadCatalog
         ServiceProtocol.Commands.RebaselineConfigIntegrity
             => typeof(Rebaseline),
 
+        ServiceProtocol.Commands.QueryIncident or ServiceProtocol.Commands.IncidentVerdict
+            or ServiceProtocol.Commands.IncidentConfigure
+            => typeof(IncidentCommand),
+
         _ => throw new InvalidOperationException($"命令没有声明 v4 请求载荷：{command}"),
     };
 
@@ -168,6 +173,8 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.NetworkDetectionBlock
             or ServiceProtocol.Commands.NetworkDetectionRelease
             or ServiceProtocol.Commands.NetworkDetectionReleaseAll
+            or ServiceProtocol.Commands.IncidentVerdict
+            or ServiceProtocol.Commands.IncidentConfigure
             or ServiceProtocol.Commands.AlertNetworkAck
             or ServiceProtocol.Commands.AlertNetworkAckAll
             or ServiceProtocol.Commands.AlertNetworkClear
@@ -208,7 +215,7 @@ public static class PayloadCatalog
         typeof(AuditSettings), typeof(TrafficConfig), typeof(IdsCommand),
         typeof(NetworkSettings), typeof(GuardDecision), typeof(AntiScanCommand),
         typeof(LanCommand), typeof(DnsTrust), typeof(Ipv6Trust), typeof(NameBlock),
-        typeof(ClearOnly), typeof(Rebaseline),
+        typeof(ClearOnly), typeof(Rebaseline), typeof(IncidentCommand),
     };
 
     public static IReadOnlyList<Type> ResponseTypes { get; } = new[]

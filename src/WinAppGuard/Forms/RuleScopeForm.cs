@@ -81,7 +81,7 @@ internal sealed class RuleScopeForm : Form
         {
             Text = string.Empty,
             AutoSize = true,
-            ForeColor = Color.FromArgb(180, 30, 30),
+            ForeColor = ThemePalette.Danger,
             Dock = DockStyle.Fill,
         };
 

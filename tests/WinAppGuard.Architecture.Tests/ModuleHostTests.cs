@@ -133,13 +133,13 @@ public sealed class ModuleHostTests
     }
 
     [Fact]
-    public void ServiceCatalogDefinesFourteenModules()
+    public void ServiceCatalogDefinesFifteenModules()
     {
         var modules = ServiceModules.Create(new ControlServer());
 
-        Assert.Equal(14, modules.Count);
-        Assert.Equal(14, modules.Select(module => module.Name).Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal(14, modules.Select(module => module.Order).Distinct().Count());
+        Assert.Equal(15, modules.Count);
+        Assert.Equal(15, modules.Select(module => module.Name).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(15, modules.Select(module => module.Order).Distinct().Count());
     }
 
     private static TestModule Module(string name, int order, List<string> events)

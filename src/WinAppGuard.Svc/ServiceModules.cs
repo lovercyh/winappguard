@@ -108,6 +108,14 @@ internal static class ServiceModules
                 detail: () => NetworkDetectionHost.Enabled ? "enabled" : "disabled"),
 
             new DelegateServiceModule(
+                "incidents",
+                order: 105,
+                restartable: false,
+                start: IncidentHost.Start,
+                stop: IncidentHost.Stop,
+                detail: () => IncidentHost.Started ? "active" : "idle"),
+
+            new DelegateServiceModule(
                 "new-program-guard",
                 order: 110,
                 restartable: true,

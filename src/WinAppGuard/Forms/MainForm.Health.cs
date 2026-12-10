@@ -70,10 +70,20 @@ public sealed partial class MainForm
                   + (string.IsNullOrWhiteSpace(etw.LastError) ? string.Empty : $"\n最近错误：{etw.LastError}");
         _etwHealthLabel.Text = etwText;
 
-        var dnsBypass = status.DnsBypass;
-        if (dnsBypass is not null)
+        if (status.Incidents is { } incidents)
         {
             _etwHealthLabel.Text += "\n" + (Localizer.IsEnglish
+                ? $"Incidents: active={incidents.ActiveIncidents}, processes={incidents.Processes}, "
+                  + $"pending={incidents.Pending}, fired={incidents.StoryFires}, "
+                  + $"busQueue={incidents.BusQueueDepth}, busDropped={incidents.BusDropped}"
+                : $"事件链：活跃 {incidents.ActiveIncidents}，进程上下文 {incidents.Processes}，"
+                  + $"Pending {incidents.Pending}，触发 {incidents.StoryFires}，"
+                  + $"队列 {incidents.BusQueueDepth}，总线丢弃 {incidents.BusDropped}");
+        }
+
+        var dnsBypass = status.DnsBypass;
+        if (dnsBypass is not null)
+        {            _etwHealthLabel.Text += "\n" + (Localizer.IsEnglish
                 ? $"DNS bypass: {dnsBypass.Count} event(s)" +
                   (string.IsNullOrWhiteSpace(dnsBypass.LastRemote)
                       ? string.Empty

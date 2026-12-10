@@ -32,6 +32,14 @@ internal static class NetworkDetectionHost
     private static System.Threading.Timer? _pruneTimer;
     private static bool _started;
     private static string? _lastError;
+    private static Action<NetworkAlert>? _alertObserver;
+
+    /// <summary>6.6.0：事件链的告警订阅。</summary>
+    internal static Action<NetworkAlert>? AlertObserved
+    {
+        get { lock (Gate) { return _alertObserver; } }
+        set { lock (Gate) { _alertObserver = value; } }
+    }
 
     internal static bool Enabled
     {
@@ -612,6 +620,22 @@ internal static class NetworkDetectionHost
                 $"Network alert: sig={alert.SignatureId}, severity={alert.Severity}, " +
                 $"process={alert.ProcessName}, remote={alert.RemoteAddress}:{alert.RemotePort}, " +
                 $"signature={alert.Signature}.");
+        }
+
+        Action<NetworkAlert>? observer;
+
+        lock (Gate)
+        {
+            observer = _alertObserver;
+        }
+
+        try
+        {
+            observer?.Invoke(alert);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-ND-028", "Incident alert observer failed.", ex);
         }
 
         PersistState();

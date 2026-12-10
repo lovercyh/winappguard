@@ -70,7 +70,7 @@ public sealed partial class MainForm
             Width = 1000,
             Height = 20,
             Visible = false,
-            ForeColor = Color.FromArgb(191, 87, 0),
+            ForeColor = ThemePalette.Warning,
             Text = Localizer.T(
                 "精确统计（Npcap）：按网卡上真实出现的字节计数，含重传与被拒绝的入站包，不含回环。"),
             AutoEllipsis = true,
@@ -176,7 +176,7 @@ public sealed partial class MainForm
             Width = 1000,
             Height = 26,
             Font = new Font(Font.FontFamily, 10.5F, FontStyle.Bold),
-            ForeColor = Color.FromArgb(0, 90, 160),
+            ForeColor = ThemePalette.Link,
             AutoEllipsis = true,
             Text = Localizer.T("下行 0 B/s · 上行 0 B/s · 总计 0 B/s"),
         };

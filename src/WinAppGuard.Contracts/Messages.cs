@@ -182,6 +182,19 @@ public sealed class ServiceRequest
 
     /// <summary>true = 释放全部手动拦截。</summary>
     public bool NetworkBlockReleaseAll { get; set; }
+
+    // ---- 6.6.0 事件链 ----
+
+    /// <summary>要查询 / 裁决的事件链 id。</summary>
+    public long IncidentId { get; set; }
+
+    /// <summary>false_positive / resolved / allowed / blocked。</summary>
+    public string? IncidentVerdict { get; set; }
+
+    public string? IncidentVerdictReason { get; set; }
+
+    /// <summary>6.6.0：事件链 Story 开关；null = 不修改。</summary>
+    public IncidentSettingsDto? IncidentSettings { get; set; }
 }
 
 /// <summary>
@@ -1264,6 +1277,9 @@ public sealed class ServiceStatus
     /// <summary>6.0：Kernel-Process ETW 健康快照。</summary>
     public ProcessEtwStatusDto? ProcessEtw { get; set; }
 
+    /// <summary>6.6.0：事件链引擎健康快照。</summary>
+    public IncidentStatusDto? Incidents { get; set; }
+
     /// <summary>6.0：画像摘要（最多 50 条）。</summary>
     public List<ProgramProfileDto>? ProgramProfiles { get; set; }
 
@@ -1339,6 +1355,142 @@ public sealed class ProgramProfileDto
     public string? ServiceInstance { get; set; }
 
     public string? LolbinRule { get; set; }
+}
+
+/// <summary>6.6.0：事件链节点。</summary>
+public sealed class IncidentNodeDto
+{
+    public long Id { get; set; }
+
+    public string Kind { get; set; } = string.Empty;
+
+    public DateTime ObservedUtc { get; set; }
+
+    public DateTime? SourceTimeUtc { get; set; }
+
+    public string Source { get; set; } = string.Empty;
+
+    public string? ExePath { get; set; }
+
+    public int Pid { get; set; }
+
+    public DateTime ProcessStartUtc { get; set; }
+
+    public int ParentPid { get; set; }
+
+    public DateTime? ParentStartUtc { get; set; }
+
+    public bool AttributionExact { get; set; }
+
+    public string? LolbinRule { get; set; }
+
+    public string? Remote { get; set; }
+
+    public int RemotePort { get; set; }
+
+    public string? Protocol { get; set; }
+
+    public string? Domain { get; set; }
+
+    public string? SignatureId { get; set; }
+
+    public string? Category { get; set; }
+
+    public int Confidence { get; set; }
+
+    public string? BlockRef { get; set; }
+
+    public string Verdict { get; set; } = "none";
+
+    public bool Uncertain { get; set; }
+}
+
+/// <summary>6.6.0：事件链边。</summary>
+public sealed class IncidentEdgeDto
+{
+    public long FromNodeId { get; set; }
+
+    public long ToNodeId { get; set; }
+
+    public string Relation { get; set; } = string.Empty;
+
+    public string EvidenceText { get; set; } = string.Empty;
+
+    public int Weight { get; set; }
+
+    public bool Uncertain { get; set; }
+
+    public DateTime EdgeTimeUtc { get; set; }
+}
+
+/// <summary>6.6.0：事件链摘要/详情。</summary>
+public sealed class IncidentDto
+{
+    public long Id { get; set; }
+
+    public string Story { get; set; } = string.Empty;
+
+    public string Title { get; set; } = string.Empty;
+
+    public string Status { get; set; } = "active";
+
+    public int Confidence { get; set; }
+
+    public int RootPid { get; set; }
+
+    public DateTime RootStartUtc { get; set; }
+
+    public DateTime FirstUtc { get; set; }
+
+    public DateTime LastUtc { get; set; }
+
+    public bool Truncated { get; set; }
+
+    public string? DismissReason { get; set; }
+
+    public List<IncidentNodeDto> Nodes { get; set; } = new();
+
+    public List<IncidentEdgeDto> Edges { get; set; } = new();
+}
+
+/// <summary>6.6.0：事件链 Story 开关。</summary>
+public sealed class IncidentSettingsDto
+{
+    public bool ScriptDeliveryEnabled { get; set; } = true;
+
+    public bool LolbinC2Enabled { get; set; } = true;
+
+    public bool BlockEvasionEnabled { get; set; } = true;
+}
+
+/// <summary>6.6.0：事件链引擎状态。</summary>
+public sealed class IncidentStatusDto
+{
+    public bool Started { get; set; }
+
+    public int ActiveIncidents { get; set; }
+
+    public int Processes { get; set; }
+
+    public int Pending { get; set; }
+
+    public long Candidates { get; set; }
+
+    public long Unattributed { get; set; }
+
+    public long PendingDropped { get; set; }
+
+    public long StoryFires { get; set; }
+
+    public long TruncatedIncidents { get; set; }
+
+    public long BusPublished { get; set; }
+
+    public long BusDropped { get; set; }
+
+    public int BusQueueDepth { get; set; }
+
+    public DateTime? LastIncidentUtc { get; set; }
 }
 
 /// <summary>6.0：Kernel-Process ETW 状态。</summary>

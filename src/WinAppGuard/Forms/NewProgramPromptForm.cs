@@ -81,7 +81,7 @@ internal sealed class NewProgramPromptForm : Form
             Location = new Point(20, 174),
             Width = 550,
             Height = 72,
-            ForeColor = guardActive ? SystemColors.ControlText : Color.FromArgb(180, 30, 30),
+            ForeColor = guardActive ? SystemColors.ControlText : ThemePalette.Danger,
         };
 
         var allowButton = new Button

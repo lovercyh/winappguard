@@ -75,6 +75,61 @@ public sealed class ProcessTableTests
     }
 
     [Fact]
+    public void SeededLongLivedProcessIsEvictedAfterActivePeers()
+    {
+        var clock = new FakeClock(new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc));
+        var table = new ProcessTable(clock);
+
+        // 模拟 SeedSnapshot：开机就存在、启动时间很早的系统进程。
+        table.AddStart(new ProcessTraceEntry
+        {
+            Pid = 4,
+            ParentPid = 0,
+            ImagePath = @"C:\Windows\System32\System",
+            StartUtc = clock.UtcNow.AddDays(-30),
+            LastEventUtc = clock.UtcNow,
+            IsSeeded = true,
+        });
+
+        for (var i = 0; i < 9000; i++)
+        {
+            table.AddStart(Entry(100 + i, $@"C:\Tools\p{i}.exe", clock.UtcNow.AddSeconds(i)));
+        }
+
+        Assert.NotNull(table.ResolveCurrent(4).Entry);
+        Assert.True(table.EntryCount <= 8192, $"entries={table.EntryCount}");
+        Assert.True(table.EvictedCount > 0);
+    }
+
+    [Fact]
+    public void StoppedEntriesAreEvictedBeforeActiveOnes()
+    {
+        var clock = new FakeClock(new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc));
+        var table = new ProcessTable(clock);
+        var start = clock.UtcNow.AddMinutes(-2);
+        var stop = clock.UtcNow.AddMinutes(-1);
+
+        table.AddStart(new ProcessTraceEntry
+        {
+            Pid = 4,
+            ParentPid = 0,
+            ImagePath = @"C:\Windows\System32\System",
+            StartUtc = clock.UtcNow.AddDays(-30),
+            LastEventUtc = clock.UtcNow,
+            IsSeeded = true,
+        });
+
+        for (var i = 0; i < 9000; i++)
+        {
+            table.AddStart(Entry(100 + i, $@"C:\Tools\p{i}.exe", start));
+            table.AddStop(100 + i, stop);
+        }
+
+        Assert.NotNull(table.ResolveCurrent(4).Entry);
+        Assert.True(table.EntryCount <= 8192, $"entries={table.EntryCount}");
+    }
+
+    [Fact]
     public void EtwMonitorFaultsAfterConsecutiveParseFailures()
     {
         using var monitor = new ProcessEtwMonitor(new ProcessTable());

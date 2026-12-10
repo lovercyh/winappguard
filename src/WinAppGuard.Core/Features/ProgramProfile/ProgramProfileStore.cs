@@ -147,9 +147,6 @@ internal sealed class ProgramProfileStore : IDisposable
 
             _dirty = true;
         }
-
-        // 告警频率低，直接落盘；失败不影响检测。
-        Save();
     }
 
     internal IReadOnlyList<ProgramProfileRecord> Snapshot(int limit = 200)
@@ -250,16 +247,25 @@ internal sealed class ProgramProfileStore : IDisposable
 internal static class ProgramProfileHost
 {
     private static ProgramProfileStore? _store;
+    private static System.Threading.Timer? _saveTimer;
 
     internal static int Count => _store?.Count ?? 0;
 
     internal static void Start()
     {
         _store ??= new ProgramProfileStore(ServicePaths.ProgramProfilesFile);
+
+        _saveTimer ??= new System.Threading.Timer(
+            _ => Volatile.Read(ref _store)?.Save(),
+            state: null,
+            dueTime: TimeSpan.FromSeconds(3),
+            period: TimeSpan.FromSeconds(3));
     }
 
     internal static void Stop()
     {
+        _saveTimer?.Dispose();
+        _saveTimer = null;
         _store?.Dispose();
         _store = null;
     }

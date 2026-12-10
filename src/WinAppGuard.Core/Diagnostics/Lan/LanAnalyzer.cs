@@ -21,18 +21,26 @@ public sealed class LanAnalyzer
     private static readonly TimeSpan ServerWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan BlockTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan TrustedIpFreshness = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan RuntimeStateTtl = TimeSpan.FromMinutes(30);
+    private const int MaxRuntimeEntries = 4096;
+    private const int MaxMacsPerIp = 8;
+    private const int MaxIpsPerMac = 256;
+    private const int MaxFlapSamples = 64;
+    private const int MaxGratuitousSamples = 256;
+    private const int MaxServersPerAdapter = 64;
 
     private readonly object _gate = new();
     private readonly LanState _state;
     private readonly List<LanEvent> _events = new();
     private readonly Dictionary<string, DateTime> _cooldown = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IpState> _ips = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _ipToMac = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IpMacState> _ipToMac = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MacState> _macs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DateTime>> _gratuitous = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, DateTime>> _serversByAdapter =
         new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _lastGatewayMac = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, GatewayMacState> _lastGatewayMac =
+        new(StringComparer.OrdinalIgnoreCase);
 
     private List<LanGatewayHint> _gatewayHints = new();
     private DateTime _learningStartedUtc;
@@ -71,7 +79,7 @@ public sealed class LanAnalyzer
 
         lock (_gate)
         {
-            _ipToMac[frame.SenderIp] = frame.SenderMac;
+            ObserveIpMacLocked(frame.SenderIp, frame.SenderMac, now);
             ObserveArpLocked(frame, now);
             UpdateBaselineReadyLocked(now);
         }
@@ -88,7 +96,7 @@ public sealed class LanAnalyzer
         {
             if (!string.IsNullOrWhiteSpace(message.SourceMac))
             {
-                _ipToMac[message.ServerIp] = message.SourceMac;
+                ObserveIpMacLocked(message.ServerIp, message.SourceMac, now);
             }
 
             ObserveDhcpLocked(message, now);
@@ -185,6 +193,24 @@ public sealed class LanAnalyzer
         get { lock (_gate) { return _state.Devices.ToList(); } }
     }
 
+    /// <summary>6.5.4：仅用于诊断与测试的运行时字典条目数。</summary>
+    internal int RuntimeStateEntryCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _ipToMac.Count
+                       + _ips.Count
+                       + _macs.Count
+                       + _gratuitous.Count
+                       + _serversByAdapter.Count
+                       + _lastGatewayMac.Count
+                       + _cooldown.Count;
+            }
+        }
+    }
+
     public IReadOnlyList<string> TrustedDevices
     {
         get { lock (_gate) { return _state.TrustedDevices.ToList(); } }
@@ -243,9 +269,10 @@ public sealed class LanAnalyzer
                 }
 
                 // 用“最后一次观测到的 MAC”更新基线：用户点的就是当前网络的样子。
-                if (_lastGatewayMac.TryGetValue($"{gateway.Adapter}|{gateway.Ip}", out var mac))
+                if (_lastGatewayMac.TryGetValue($"{gateway.Adapter}|{gateway.Ip}", out var last)
+                    && !string.IsNullOrWhiteSpace(last.Mac))
                 {
-                    gateway.Mac = mac;
+                    gateway.Mac = last.Mac;
                 }
 
                 gateway.LearnedUtc = now;
@@ -342,10 +369,15 @@ public sealed class LanAnalyzer
 
         lock (_gate)
         {
-            if (_ipToMac.TryGetValue(address, out var mac)
-                && _state.TrustedDevices.Contains(mac, StringComparer.OrdinalIgnoreCase))
+            if (_ipToMac.TryGetValue(address, out var mapping))
             {
-                return true;
+                foreach (var mac in mapping.Macs.Keys)
+                {
+                    if (_state.TrustedDevices.Contains(mac, StringComparer.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
             }
 
             var cutoff = DateTime.UtcNow - TrustedIpFreshness;
@@ -367,6 +399,7 @@ public sealed class LanAnalyzer
             _learningStartedUtc = now;
             _cooldown.Clear();
             _ips.Clear();
+            _ipToMac.Clear();
             _macs.Clear();
             _gratuitous.Clear();
             _serversByAdapter.Clear();
@@ -397,6 +430,188 @@ public sealed class LanAnalyzer
             return removed;
         }
     }
+
+    /// <summary>
+    /// 6.5.4：清理只在运行时使用的 ARP/DHCP 字典，避免长期运行时无限增长。
+    /// 不修改已落盘的设备清单、网关基线和信任列表。
+    /// </summary>
+    public int PruneRuntimeState(DateTime now)
+    {
+        lock (_gate)
+        {
+            var cutoff = now - RuntimeStateTtl;
+            var removed = 0;
+
+            foreach (var key in _ipToMac.Keys.ToList())
+            {
+                var state = _ipToMac[key];
+
+                foreach (var mac in state.Macs
+                    .Where(pair => pair.Value < cutoff)
+                    .Select(pair => pair.Key)
+                    .ToList())
+                {
+                    state.Macs.Remove(mac);
+                }
+
+                if (state.Macs.Count == 0 || state.LastSeenUtc < cutoff)
+                {
+                    _ipToMac.Remove(key);
+                    removed++;
+                }
+            }
+
+            TrimOldest(_ipToMac, item => item.LastSeenUtc, ref removed);
+
+            foreach (var key in _ips.Keys.ToList())
+            {
+                if (_ips[key].LastSeenUtc < cutoff)
+                {
+                    _ips.Remove(key);
+                    removed++;
+                }
+            }
+
+            TrimOldest(_ips, item => item.LastSeenUtc, ref removed);
+
+            foreach (var key in _macs.Keys.ToList())
+            {
+                var state = _macs[key];
+
+                foreach (var ip in state.Ips
+                    .Where(pair => pair.Value < cutoff)
+                    .Select(pair => pair.Key)
+                    .ToList())
+                {
+                    state.Ips.Remove(ip);
+                }
+
+                if (state.Ips.Count == 0 || state.LastSeenUtc < cutoff)
+                {
+                    _macs.Remove(key);
+                    removed++;
+                }
+            }
+
+            TrimOldest(_macs, item => item.LastSeenUtc, ref removed);
+
+            foreach (var key in _gratuitous.Keys.ToList())
+            {
+                var times = _gratuitous[key];
+                times.RemoveAll(time => now - time > GratuitousWindow);
+
+                if (times.Count == 0)
+                {
+                    _gratuitous.Remove(key);
+                    removed++;
+                }
+            }
+
+            TrimOldest(
+                _gratuitous,
+                times => times.Count == 0 ? DateTime.MinValue : times[^1],
+                ref removed);
+
+            foreach (var adapter in _serversByAdapter.Keys.ToList())
+            {
+                var servers = _serversByAdapter[adapter];
+
+                foreach (var ip in servers
+                    .Where(pair => pair.Value < cutoff)
+                    .Select(pair => pair.Key)
+                    .ToList())
+                {
+                    servers.Remove(ip);
+                }
+
+                if (servers.Count == 0)
+                {
+                    _serversByAdapter.Remove(adapter);
+                    removed++;
+                }
+            }
+
+            TrimOldest(
+                _serversByAdapter,
+                servers => servers.Count == 0 ? DateTime.MinValue : servers.Values.Max(),
+                ref removed);
+
+            foreach (var key in _lastGatewayMac.Keys.ToList())
+            {
+                if (_lastGatewayMac[key].LastSeenUtc < cutoff)
+                {
+                    _lastGatewayMac.Remove(key);
+                    removed++;
+                }
+            }
+
+            TrimOldest(_lastGatewayMac, item => item.LastSeenUtc, ref removed);
+
+            foreach (var key in _cooldown.Keys.ToList())
+            {
+                if (_cooldown[key] <= now)
+                {
+                    _cooldown.Remove(key);
+                    removed++;
+                }
+            }
+
+            TrimOldest(_cooldown, until => until, ref removed);
+
+            return removed;
+        }
+    }
+
+    private static void TrimOldest<T>(
+        Dictionary<string, T> items,
+        Func<T, DateTime> lastSeen,
+        ref int removed)
+    {
+        if (items.Count <= MaxRuntimeEntries)
+        {
+            return;
+        }
+
+        foreach (var key in items
+            .OrderBy(pair => lastSeen(pair.Value))
+            .Take(items.Count - MaxRuntimeEntries)
+            .Select(pair => pair.Key)
+            .ToList())
+        {
+            if (items.Remove(key))
+            {
+                removed++;
+            }
+        }
+    }
+
+    private static void EnforceLimit<T>(
+        Dictionary<string, T> items,
+        Func<T, DateTime> lastSeen,
+        Func<string, T, bool>? keep = null)
+    {
+        if (items.Count <= MaxRuntimeEntries)
+        {
+            return;
+        }
+
+        // 一次清到 90%，避免每条新记录都触发排序。
+        var target = MaxRuntimeEntries * 9 / 10;
+        var overflow = items.Count - target;
+
+        foreach (var key in items
+            .OrderBy(pair => lastSeen(pair.Value))
+            .Where(pair => keep is null || !keep(pair.Key, pair.Value))
+            .Take(overflow)
+            .Select(pair => pair.Key)
+            .ToList())
+        {
+            items.Remove(key);
+        }
+    }
+
+    private bool IsTrustedMacLocked(string mac)
+        => _state.TrustedDevices.Contains(mac, StringComparer.OrdinalIgnoreCase);
 
     public bool AddBlock(string serverIp, DateTime now, string reason, string? eventId)
     {
@@ -454,6 +669,34 @@ public sealed class LanAnalyzer
         get { lock (_gate) { return _state.Blocks.ToList(); } }
     }
 
+    private void ObserveIpMacLocked(string ip, string mac, DateTime now)
+    {
+        if (!_ipToMac.TryGetValue(ip, out var state))
+        {
+            state = new IpMacState();
+            _ipToMac[ip] = state;
+            EnforceLimit(
+                _ipToMac,
+                item => item.LastSeenUtc,
+                (_, item) => item.Macs.Keys.Any(IsTrustedMacLocked));
+        }
+
+        state.LastSeenUtc = now;
+        state.Macs[mac] = now;
+
+        if (state.Macs.Count > MaxMacsPerIp)
+        {
+            foreach (var stale in state.Macs
+                .OrderBy(pair => pair.Value)
+                .Take(state.Macs.Count - MaxMacsPerIp)
+                .Select(pair => pair.Key)
+                .ToList())
+            {
+                state.Macs.Remove(stale);
+            }
+        }
+    }
+
     private void ObserveArpLocked(ArpFrame frame, DateTime now)
     {
         var adapter = frame.Adapter;
@@ -463,6 +706,8 @@ public sealed class LanAnalyzer
         // 同一 IP 频繁换 MAC。
         if (_ips.TryGetValue(ipKey, out var ipState))
         {
+            ipState.LastSeenUtc = now;
+
             if (!string.Equals(ipState.LastMac, frame.SenderMac, StringComparison.OrdinalIgnoreCase))
             {
                 ipState.Changes.Add(now);
@@ -470,6 +715,11 @@ public sealed class LanAnalyzer
             }
 
             ipState.Changes.RemoveAll(time => now - time > FlapWindow);
+
+            if (ipState.Changes.Count > MaxFlapSamples)
+            {
+                ipState.Changes.RemoveRange(0, ipState.Changes.Count - MaxFlapSamples);
+            }
 
             if (nowReady && ipState.Changes.Count >= 2)
             {
@@ -487,7 +737,11 @@ public sealed class LanAnalyzer
         }
         else
         {
-            _ips[ipKey] = new IpState { LastMac = frame.SenderMac };
+            _ips[ipKey] = new IpState { LastMac = frame.SenderMac, LastSeenUtc = now };
+            EnforceLimit(
+                _ips,
+                item => item.LastSeenUtc,
+                (_, item) => IsTrustedMacLocked(item.LastMac));
         }
 
         // 同一 MAC 声称多个 IP。
@@ -495,14 +749,31 @@ public sealed class LanAnalyzer
 
         if (!_macs.TryGetValue(macKey, out var macState))
         {
-            macState = new MacState();
+            macState = new MacState { Mac = frame.SenderMac };
             _macs[macKey] = macState;
+            EnforceLimit(
+                _macs,
+                item => item.LastSeenUtc,
+                (_, item) => IsTrustedMacLocked(item.Mac));
         }
 
+        macState.LastSeenUtc = now;
         macState.Ips[frame.SenderIp] = now;
         foreach (var stale in macState.Ips.Where(pair => now - pair.Value > MacClaimWindow).Select(pair => pair.Key).ToList())
         {
             macState.Ips.Remove(stale);
+        }
+
+        if (macState.Ips.Count > MaxIpsPerMac)
+        {
+            foreach (var stale in macState.Ips
+                .OrderBy(pair => pair.Value)
+                .Take(macState.Ips.Count - MaxIpsPerMac)
+                .Select(pair => pair.Key)
+                .ToList())
+            {
+                macState.Ips.Remove(stale);
+            }
         }
 
         if (nowReady && macState.Ips.Count >= 3)
@@ -543,7 +814,12 @@ public sealed class LanAnalyzer
 
         if (isGateway)
         {
-            _lastGatewayMac[ipKey] = frame.SenderMac;
+            _lastGatewayMac[ipKey] = new GatewayMacState
+            {
+                Mac = frame.SenderMac,
+                LastSeenUtc = now,
+            };
+            EnforceLimit(_lastGatewayMac, item => item.LastSeenUtc);
 
             var gateway = _state.Gateways.FirstOrDefault(item =>
                 string.Equals(item.Adapter, adapter, StringComparison.OrdinalIgnoreCase)
@@ -602,10 +878,18 @@ public sealed class LanAnalyzer
             {
                 times = new List<DateTime>();
                 _gratuitous[macKey] = times;
+                EnforceLimit(
+                    _gratuitous,
+                    list => list.Count == 0 ? DateTime.MinValue : list[^1]);
             }
 
             times.Add(now);
             times.RemoveAll(time => now - time > GratuitousWindow);
+
+            if (times.Count > MaxGratuitousSamples)
+            {
+                times.RemoveRange(0, times.Count - MaxGratuitousSamples);
+            }
 
             if (nowReady && times.Count > 20)
             {
@@ -748,12 +1032,27 @@ public sealed class LanAnalyzer
         {
             servers = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
             _serversByAdapter[message.Adapter] = servers;
+            EnforceLimit(
+                _serversByAdapter,
+                items => items.Count == 0 ? DateTime.MinValue : items.Values.Max());
         }
 
         servers[message.ServerIp] = now;
         foreach (var stale in servers.Where(pair => now - pair.Value > ServerWindow).Select(pair => pair.Key).ToList())
         {
             servers.Remove(stale);
+        }
+
+        if (servers.Count > MaxServersPerAdapter)
+        {
+            foreach (var stale in servers
+                .OrderBy(pair => pair.Value)
+                .Take(servers.Count - MaxServersPerAdapter)
+                .Select(pair => pair.Key)
+                .ToList())
+            {
+                servers.Remove(stale);
+            }
         }
 
         if (nowReady && servers.Count >= 2)
@@ -801,6 +1100,7 @@ public sealed class LanAnalyzer
         }
 
         _cooldown[cooldownKey] = now + Cooldown;
+        EnforceLimit(_cooldown, until => until);
 
         var item = new LanEvent
         {
@@ -865,11 +1165,26 @@ public sealed class LanAnalyzer
     private sealed class IpState
     {
         public string LastMac = string.Empty;
+        public DateTime LastSeenUtc;
         public List<DateTime> Changes = new();
+    }
+
+    private sealed class IpMacState
+    {
+        public Dictionary<string, DateTime> Macs = new(StringComparer.OrdinalIgnoreCase);
+        public DateTime LastSeenUtc;
     }
 
     private sealed class MacState
     {
+        public string Mac = string.Empty;
         public Dictionary<string, DateTime> Ips = new(StringComparer.OrdinalIgnoreCase);
+        public DateTime LastSeenUtc;
+    }
+
+    private sealed class GatewayMacState
+    {
+        public string Mac = string.Empty;
+        public DateTime LastSeenUtc;
     }
 }

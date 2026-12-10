@@ -23,6 +23,7 @@ internal static class LanHost
     private static readonly TimeSpan StatsInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HintsInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RuntimePruneInterval = TimeSpan.FromSeconds(60);
 
     private static LanAnalyzer? _analyzer;
     private static DnsAnalyzer? _dnsAnalyzer;
@@ -41,6 +42,7 @@ internal static class LanHost
     private static DateTime _nextHintsUtc = DateTime.MinValue;
     private static DateTime _nextSaveUtc = DateTime.MinValue;
     private static DateTime _nextPruneUtc = DateTime.MinValue;
+    private static DateTime _nextRuntimePruneUtc = DateTime.MinValue;
     private static string? _lastError;
     private static int _eventCount;
     private static int _dnsEventCount;
@@ -1550,6 +1552,13 @@ internal static class LanHost
 
             // 到期的 DHCP 阻断要同时删过滤器和状态。
             var before = analyzer.Blocks;
+
+            if (now >= _nextRuntimePruneUtc)
+            {
+                // 6.5.4：ARP/DHCP 运行时字典只保留最近 30 分钟，避免长期运行无限增长。
+                analyzer.PruneRuntimeState(now);
+                _nextRuntimePruneUtc = now.Add(RuntimePruneInterval);
+            }
 
             if (analyzer.PruneBlocks(now) > 0)
             {

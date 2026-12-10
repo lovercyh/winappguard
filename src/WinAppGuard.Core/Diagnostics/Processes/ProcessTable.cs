@@ -20,6 +20,12 @@ internal sealed class ProcessTraceEntry
 
     internal DateTime StartUtc { get; init; }
 
+    /// <summary>最近一次启动/停止事件时间；淘汰时优先保留最近活跃的进程。</summary>
+    internal DateTime LastEventUtc { get; set; }
+
+    /// <summary>服务启动快照带入的长期存活进程；强制淘汰时最后才考虑。</summary>
+    internal bool IsSeeded { get; set; }
+
     internal DateTime? StopUtc { get; set; }
 }
 
@@ -37,6 +43,7 @@ internal sealed class ProcessTable
     private readonly Dictionary<int, List<ProcessTraceEntry>> _byPid = new();
     private readonly IClock _clock;
     private long _evicted;
+    private int _entries;
 
     internal ProcessTable(IClock? clock = null)
     {
@@ -50,10 +57,21 @@ internal sealed class ProcessTable
         get { lock (_gate) { return _byPid.Count; } }
     }
 
+    /// <summary>包含同一 PID 历史条目的实际条目数；上限按这个值判断。</summary>
+    internal int EntryCount
+    {
+        get { lock (_gate) { return _entries; } }
+    }
+
     internal void AddStart(ProcessTraceEntry entry)
     {
         lock (_gate)
         {
+            if (entry.LastEventUtc == default)
+            {
+                entry.LastEventUtc = entry.StartUtc;
+            }
+
             if (!_byPid.TryGetValue(entry.Pid, out var list))
             {
                 list = new List<ProcessTraceEntry>();
@@ -61,16 +79,27 @@ internal sealed class ProcessTable
             }
 
             // 同一 PID 的同一开始时间重复上报（Rundown + 实时事件）只保留一条。
-            if (list.Any(existing => existing.StartUtc == entry.StartUtc))
+            var duplicate = list.FirstOrDefault(existing => existing.StartUtc == entry.StartUtc);
+
+            if (duplicate is not null)
             {
+                if (entry.LastEventUtc > duplicate.LastEventUtc)
+                {
+                    duplicate.LastEventUtc = entry.LastEventUtc;
+                }
+
+                duplicate.IsSeeded |= entry.IsSeeded;
                 return;
             }
 
             list.Add(entry);
+            _entries++;
 
             if (list.Count > 32)
             {
-                list.RemoveRange(0, list.Count - 32);
+                var overflow = list.Count - 32;
+                list.RemoveRange(0, overflow);
+                _entries -= overflow;
             }
 
             PruneLocked();
@@ -91,6 +120,7 @@ internal sealed class ProcessTable
                 if (list[i].StopUtc is null)
                 {
                     list[i].StopUtc = stopUtc;
+                    list[i].LastEventUtc = stopUtc;
                     break;
                 }
             }
@@ -198,6 +228,9 @@ internal sealed class ProcessTable
                     ParentPid = 0,
                     ImagePath = image,
                     StartUtc = start,
+                    // 快照里的进程是开机以来的长期存活进程，淘汰时最后才考虑。
+                    LastEventUtc = _clock.UtcNow,
+                    IsSeeded = true,
                 });
             }
             catch (Exception)
@@ -213,7 +246,7 @@ internal sealed class ProcessTable
 
     private void PruneLocked()
     {
-        if (_byPid.Count <= MaxEntries)
+        if (_entries <= MaxEntries)
         {
             return;
         }
@@ -223,24 +256,28 @@ internal sealed class ProcessTable
         foreach (var pid in _byPid.Keys.ToList())
         {
             var list = _byPid[pid];
-            list.RemoveAll(entry => entry.StopUtc is { } stop && stop < cutoff);
+            var removed = list.RemoveAll(entry => entry.StopUtc is { } stop && stop < cutoff);
+            _entries -= removed;
 
             if (list.Count == 0)
             {
                 _byPid.Remove(pid);
             }
 
-            if (_byPid.Count <= MaxEntries)
+            if (_entries <= MaxEntries)
             {
                 return;
             }
         }
 
-        // 全是活跃 PID 时，旧逻辑会在这里停住。最后才按最旧的 StartUtc
-        // 强制淘汰，避免表无限增长；被淘汰的条目计入 EvictedCount，健康度可见。
+        // 全是活跃 PID 时，旧逻辑会在这里停住。按「已退出 → 非快照进程 →
+        // 快照进程」的顺序淘汰，避免先杀掉 System / svchost 这类长期存活进程。
         var all = _byPid
             .SelectMany(pair => pair.Value.Select(entry => (Pid: pair.Key, Entry: entry)))
-            .OrderBy(item => item.Entry.StartUtc)
+            .OrderBy(item => item.Entry.StopUtc is null ? 1 : 0)
+            .ThenBy(item => item.Entry.IsSeeded ? 1 : 0)
+            .ThenBy(item => item.Entry.StopUtc ?? item.Entry.LastEventUtc)
+            .ThenBy(item => item.Entry.StartUtc)
             .ToList();
 
         if (all.Count == 0)
@@ -254,14 +291,16 @@ internal sealed class ProcessTable
         {
             if (_byPid.TryGetValue(item.Pid, out var list))
             {
-                list.Remove(item.Entry);
+                if (list.Remove(item.Entry))
+                {
+                    _entries--;
+                    Interlocked.Increment(ref _evicted);
+                }
 
                 if (list.Count == 0)
                 {
                     _byPid.Remove(item.Pid);
                 }
-
-                Interlocked.Increment(ref _evicted);
             }
         }
     }

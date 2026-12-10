@@ -30,9 +30,11 @@ public sealed class NpcapTrafficCapture : IDisposable
     private readonly object _gate = new();
     private readonly List<CaptureHandle> _captures = new();
     private readonly ConcurrentDictionary<ulong, long> _dedup = new();
+    private readonly ConcurrentDictionary<ulong, long> _dnsDedup = new();
     private HashSet<uint> _localV4 = new();
     private HashSet<(ulong High, ulong Low)> _localV6 = new();
     private long _dedupLastCleanupTicks;
+    private long _dnsDedupLastCleanupTicks;
 
     private IntPtr _library;
     private bool _running;
@@ -119,6 +121,7 @@ public sealed class NpcapTrafficCapture : IDisposable
             _lastError = null;
             _captures.Clear();
             _dedup.Clear();
+            _dnsDedup.Clear();
             Volatile.Write(ref _activeThreads, 0);
 
             var wpcapPath = NpcapLocator.FindWpcapPath();
@@ -675,10 +678,24 @@ public sealed class NpcapTrafficCapture : IDisposable
 
                     var index = Interlocked.Increment(ref _packets);
                     var factor = SampleFactor;
+                    var now = DateTime.UtcNow;
 
                     // 采样：只解析 1/N 的包，字节数按 N 放大。
                     if (factor > 1 && index % factor != 0)
                     {
+                        // 6.5.4：DNS TTL 统计不能被采样跳过；只对跳过的包做轻量 UDP/53 预解析。
+                        if (TryParseDnsResponse(
+                                buffer,
+                                length,
+                                capture.LinkType,
+                                now,
+                                out var sampledDns,
+                                out var sampledDnsHash)
+                            && !IsDnsDuplicate(sampledDnsHash, now, dedupWindow))
+                        {
+                            DnsResponseObserved?.Invoke(sampledDns);
+                        }
+
                         continue;
                     }
 
@@ -687,14 +704,13 @@ public sealed class NpcapTrafficCapture : IDisposable
                         continue;
                     }
 
-                    var now = DateTime.UtcNow;
-
                     if (IsDuplicate(hash, now, dedupWindow))
                     {
                         continue;
                     }
 
-                    if (parsed.Dns is { } dns)
+                    if (parsed.Dns is { } dns
+                        && !IsDnsDuplicate(hash, now, dedupWindow))
                     {
                         DnsResponseObserved?.Invoke(dns);
                     }
@@ -722,28 +738,39 @@ public sealed class NpcapTrafficCapture : IDisposable
     }
 
     private bool IsDuplicate(ulong hash, DateTime now, TimeSpan window)
+        => IsDuplicate(_dedup, ref _dedupLastCleanupTicks, hash, now, window);
+
+    private bool IsDnsDuplicate(ulong hash, DateTime now, TimeSpan window)
+        => IsDuplicate(_dnsDedup, ref _dnsDedupLastCleanupTicks, hash, now, window);
+
+    private static bool IsDuplicate(
+        ConcurrentDictionary<ulong, long> dedup,
+        ref long lastCleanupTicks,
+        ulong hash,
+        DateTime now,
+        TimeSpan window)
     {
         var ticks = now.Ticks;
 
-        if (_dedup.TryGetValue(hash, out var seen)
+        if (dedup.TryGetValue(hash, out var seen)
             && now - new DateTime(seen, DateTimeKind.Utc) < window)
         {
             return true;
         }
 
-        _dedup[hash] = ticks;
+        dedup[hash] = ticks;
 
-        if (_dedup.Count > 8192
-            && ticks - Volatile.Read(ref _dedupLastCleanupTicks) > TimeSpan.TicksPerSecond)
+        if (dedup.Count > 8192
+            && ticks - Volatile.Read(ref lastCleanupTicks) > TimeSpan.TicksPerSecond)
         {
-            Volatile.Write(ref _dedupLastCleanupTicks, ticks);
+            Volatile.Write(ref lastCleanupTicks, ticks);
             var cutoff = now - window;
 
-            foreach (var pair in _dedup)
+            foreach (var pair in dedup)
             {
                 if (new DateTime(pair.Value, DateTimeKind.Utc) < cutoff)
                 {
-                    _dedup.TryRemove(pair.Key, out _);
+                    dedup.TryRemove(pair.Key, out _);
                 }
             }
         }
@@ -1058,6 +1085,11 @@ public sealed class NpcapTrafficCapture : IDisposable
 
                 if (nextHeader == 44)
                 {
+                    if (length < cursor + 8)
+                    {
+                        return false;
+                    }
+
                     var fragmentField = BinaryPrimitives.ReadUInt16BigEndian(span[(cursor + 2)..]);
                     nextHeader = span[cursor];
                     cursor += 8;
@@ -1128,6 +1160,228 @@ public sealed class NpcapTrafficCapture : IDisposable
                 0,
                 inbound ? TrafficDirection.Inbound : TrafficDirection.Outbound,
                 dns);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 6.5.4：轻量 DNS 响应预解析。只走 Ethernet / VLAN / IP / UDP，
+    /// 用于采样跳过的包，保证 UDP 53 响应完整进入 TTL 统计；
+    /// 不计算本机端点，也不更新流量字节。
+    /// </summary>
+    internal static bool TryParseDnsResponse(
+        byte[] packet,
+        int length,
+        int linkType,
+        DateTime now,
+        out DnsResponseObservation observation,
+        out ulong dedupHash)
+    {
+        observation = null!;
+        dedupHash = 0;
+
+        if (length < 20)
+        {
+            return false;
+        }
+
+        var span = packet.AsSpan(0, length);
+        var offset = 0;
+        var etherType = -1;
+
+        if (linkType == NpcapApi.DltEthernet)
+        {
+            if (length < 14)
+            {
+                return false;
+            }
+
+            etherType = (span[12] << 8) | span[13];
+            offset = 14;
+
+            while (etherType is 0x8100 or 0x88a8 or 0x9100)
+            {
+                if (length < offset + 4)
+                {
+                    return false;
+                }
+
+                etherType = (span[offset + 2] << 8) | span[offset + 3];
+                offset += 4;
+            }
+        }
+        else if (linkType == NpcapApi.DltRaw)
+        {
+            etherType = (span[0] >> 4) == 6 ? 0x86DD : 0x0800;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (etherType == 0x0800)
+        {
+            if (length < offset + 20 || (span[offset] >> 4) != 4)
+            {
+                return false;
+            }
+
+            var ihl = (span[offset] & 0x0F) * 4;
+
+            if (ihl < 20 || length < offset + ihl)
+            {
+                return false;
+            }
+
+            var totalLength = BinaryPrimitives.ReadUInt16BigEndian(span[(offset + 2)..]);
+
+            if (totalLength < ihl || span[offset + 9] != 17)
+            {
+                return false;
+            }
+
+            var fragmentField = BinaryPrimitives.ReadUInt16BigEndian(span[(offset + 6)..]);
+
+            if ((fragmentField & 0x1FFF) != 0)
+            {
+                return false;
+            }
+
+            var source = span.Slice(offset + 12, 4);
+            var destination = span.Slice(offset + 16, 4);
+
+            if (IsLoopback(source) || IsLoopback(destination))
+            {
+                return false;
+            }
+
+            if (length < offset + ihl + 8)
+            {
+                return false;
+            }
+
+            var headerOffset = offset + ihl;
+            var sourcePort = BinaryPrimitives.ReadUInt16BigEndian(span[headerOffset..]);
+            var destinationPort = BinaryPrimitives.ReadUInt16BigEndian(span[(headerOffset + 2)..]);
+
+            if (sourcePort != 53 && destinationPort != 53)
+            {
+                return false;
+            }
+
+            if (!DnsResponseParser.TryParse(
+                    span[(headerOffset + 8)..], now, out observation))
+            {
+                return false;
+            }
+
+            dedupHash = BuildHash(
+                17,
+                BinaryPrimitives.ReadUInt32LittleEndian(source),
+                BinaryPrimitives.ReadUInt32LittleEndian(destination),
+                sourcePort,
+                destinationPort,
+                totalLength,
+                BinaryPrimitives.ReadUInt16BigEndian(span[(offset + 4)..]),
+                BinaryPrimitives.ReadUInt16BigEndian(span[(headerOffset + 6)..]));
+
+            return true;
+        }
+
+        if (etherType == 0x86DD)
+        {
+            if (length < offset + 40 || (span[offset] >> 4) != 6)
+            {
+                return false;
+            }
+
+            var payloadLength = BinaryPrimitives.ReadUInt16BigEndian(span[(offset + 4)..]);
+            var nextHeader = span[offset + 6];
+            var source = span.Slice(offset + 8, 16);
+            var destination = span.Slice(offset + 24, 16);
+            var cursor = offset + 40;
+
+            if (IsLoopback(source) || IsLoopback(destination))
+            {
+                return false;
+            }
+
+            var guard = 0;
+
+            while (nextHeader != 6 && nextHeader != 17 && guard++ < 8)
+            {
+                if (length < cursor + 2)
+                {
+                    return false;
+                }
+
+                if (nextHeader is 0 or 43 or 60)
+                {
+                    var headerLength = (span[cursor + 1] + 1) * 8;
+
+                    if (length < cursor + headerLength)
+                    {
+                        return false;
+                    }
+
+                    nextHeader = span[cursor];
+                    cursor += headerLength;
+                    continue;
+                }
+
+                if (nextHeader == 44)
+                {
+                    if (length < cursor + 8)
+                    {
+                        return false;
+                    }
+
+                    var fragmentField = BinaryPrimitives.ReadUInt16BigEndian(span[(cursor + 2)..]);
+                    nextHeader = span[cursor];
+                    cursor += 8;
+
+                    if ((fragmentField & 0xFFF8) != 0)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                return false;
+            }
+
+            if (nextHeader != 17 || length < cursor + 8)
+            {
+                return false;
+            }
+
+            var sourcePort = BinaryPrimitives.ReadUInt16BigEndian(span[cursor..]);
+            var destinationPort = BinaryPrimitives.ReadUInt16BigEndian(span[(cursor + 2)..]);
+
+            if (sourcePort != 53 && destinationPort != 53)
+            {
+                return false;
+            }
+
+            if (!DnsResponseParser.TryParse(
+                    span[(cursor + 8)..], now, out observation))
+            {
+                return false;
+            }
+
+            dedupHash = BuildHash(
+                17,
+                BinaryPrimitives.ReadUInt64LittleEndian(source),
+                BinaryPrimitives.ReadUInt64LittleEndian(destination),
+                sourcePort,
+                destinationPort,
+                payloadLength,
+                BinaryPrimitives.ReadUInt64LittleEndian(source[8..]),
+                BinaryPrimitives.ReadUInt16BigEndian(span[(cursor + 6)..]));
 
             return true;
         }

@@ -34,6 +34,23 @@ public sealed class LanTrustTests
     }
 
     [Fact]
+    public void SameIpFromTwoAdaptersKeepsBothMacsForTrust()
+    {
+        var now = DateTime.UtcNow;
+        var analyzer = new LanAnalyzer(new LanState(), now);
+
+        analyzer.ObserveArp(
+            new ArpFrame(now, "adapter-a", "aa:aa:aa:aa:aa:aa", "aa:aa:aa:aa:aa:aa", "192.168.1.60", "192.168.1.1", false, false),
+            now);
+        analyzer.ObserveArp(
+            new ArpFrame(now, "adapter-b", "bb:bb:bb:bb:bb:bb", "bb:bb:bb:bb:bb:bb", "192.168.1.60", "192.168.1.1", false, false),
+            now);
+
+        Assert.True(analyzer.Trust("device", "aa:aa:aa:aa:aa:aa", now));
+        Assert.True(analyzer.IsTrustedAddress("192.168.1.60"));
+    }
+
+    [Fact]
     public void UntrustUnknownDeviceReturnsFalse()
     {
         var analyzer = new LanAnalyzer(new LanState(), DateTime.UtcNow);

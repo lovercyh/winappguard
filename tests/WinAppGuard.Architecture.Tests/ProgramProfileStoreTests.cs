@@ -104,6 +104,45 @@ public sealed class ProgramProfileStoreTests
         }
     }
 
+    [Fact]
+    public void ObserveDoesNotPersistUntilSaveOrDispose()
+    {
+        var path = Path.Combine(
+            Path.GetTempPath(), "wag-profile-save-" + Guid.NewGuid().ToString("N"), "profiles.json");
+
+        try
+        {
+            using var store = new ProgramProfileStore(path);
+
+            store.Observe(@"C:\Tools\a.exe", "203.0.113.9", 443, "malware", null, null);
+
+            using (var beforeSave = new ProgramProfileStore(path))
+            {
+                Assert.Equal(0, beforeSave.Count);
+            }
+
+            store.Save();
+
+            using var afterSave = new ProgramProfileStore(path);
+            Assert.Equal(1, afterSave.Count);
+        }
+        finally
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(path);
+                if (directory is not null && Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch (Exception)
+            {
+                // 清理失败不影响测试结论。
+            }
+        }
+    }
+
     private sealed class FakeClock : WinAppGuard.Core.Time.IClock
     {
         public FakeClock(DateTime utcNow)

@@ -10,8 +10,9 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.5.3**
+> **Current release: 6.5.4**
 >
+> - Stability fixes: bounded LAN runtime state, batched profile writes, safer process eviction, and DNS TTL now survives traffic sampling.
 > - Trusted devices, IOC reloads, process attribution and SQLite history are hardened; migration or corruption no longer drops data.
 > - Audit and DNS have independent retention settings: 1/3/7/30 days, or "up to 5000 rows".
 > - Traffic totals and the start time survive restarts and are never age-deleted; the 5-minute chart starts over after a service restart.

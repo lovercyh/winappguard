@@ -39,6 +39,63 @@ public sealed class DnsTtlTests
         Assert.Equal(0, DnsTtlTracker.Snapshot().Domains);
     }
 
+    [Fact]
+    public void LightweightPreParseSeesDnsBeforeSampling()
+    {
+        var payload = BuildResponse("sampled.example", ttl: 45, "203.0.113.77");
+        var packet = BuildIpv4UdpPacket(payload, sourcePort: 53, destinationPort: 50000);
+        var now = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.True(WinAppGuard.Core.Diagnostics.Traffic.NpcapTrafficCapture.TryParseDnsResponse(
+            packet,
+            packet.Length,
+            linkType: 1,
+            now,
+            out var observation,
+            out var hash));
+
+        Assert.Equal("sampled.example", observation.QueryName);
+        Assert.Equal(45, observation.Ttl);
+        Assert.Contains("203.0.113.77", observation.Addresses);
+        Assert.NotEqual(0UL, hash);
+    }
+
+    private static byte[] BuildIpv4UdpPacket(byte[] payload, ushort sourcePort, ushort destinationPort)
+    {
+        var totalLength = 20 + 8 + payload.Length;
+        var packet = new byte[14 + totalLength];
+
+        // Ethernet
+        packet[12] = 0x08;
+        packet[13] = 0x00;
+
+        var ip = 14;
+
+        // IPv4
+        packet[ip] = 0x45;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(ip + 2), (ushort)totalLength);
+        packet[ip + 8] = 64;
+        packet[ip + 9] = 17;
+        packet[ip + 12] = 192;
+        packet[ip + 13] = 168;
+        packet[ip + 14] = 1;
+        packet[ip + 15] = 2;
+        packet[ip + 16] = 192;
+        packet[ip + 17] = 168;
+        packet[ip + 18] = 1;
+        packet[ip + 19] = 1;
+
+        var udp = ip + 20;
+
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(udp), sourcePort);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(udp + 2), destinationPort);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(udp + 4), (ushort)(8 + payload.Length));
+
+        payload.CopyTo(packet, udp + 8);
+
+        return packet;
+    }
+
     private static byte[] BuildResponse(string name, int ttl, string address)
     {
         var bytes = new List<byte>();

@@ -1427,6 +1427,7 @@ partial class MainForm
         _statusStrip.TabIndex = 5;
         _statusStrip.ShowItemToolTips = true;
 
+        _serviceStatusLabel.AutoSize = true;
         _serviceStatusLabel.Name = "_serviceStatusLabel";
         _serviceStatusLabel.Size = new Size(190, 17);
         _serviceStatusLabel.Text = "服务：检测中…";
@@ -1434,6 +1435,7 @@ partial class MainForm
 
         // 4.0：Npcap 连接状态。未连接时可点击：没装就拉起随包官方安装程序，
         // 装了但没采到就通知服务立刻重连。
+        _npcapStatusLabel.AutoSize = true;
         _npcapStatusLabel.Name = "_npcapStatusLabel";
         _npcapStatusLabel.Size = new Size(150, 17);
         _npcapStatusLabel.Text = "Npcap：检测中…";
@@ -1444,19 +1446,23 @@ partial class MainForm
         _springLabel.Size = new Size(0, 17);
         _springLabel.Spring = true;
 
+        _startModeLabel.AutoSize = true;
         _startModeLabel.ForeColor = SystemColors.GrayText;
         _startModeLabel.Name = "_startModeLabel";
         _startModeLabel.Size = new Size(160, 17);
         _startModeLabel.Text = "启动模式：手动启动";
 
+        _statusRulesLabel.AutoSize = true;
         _statusRulesLabel.Name = "_statusRulesLabel";
         _statusRulesLabel.Size = new Size(180, 17);
         _statusRulesLabel.Text = "已阻止程序：0 个";
 
+        _summaryLabel.AutoSize = true;
         _summaryLabel.Name = "_summaryLabel";
         _summaryLabel.Size = new Size(200, 17);
         _summaryLabel.Text = "最后刷新：--:--:--    共 0 条";
 
+        _versionLabel.AutoSize = true;
         _versionLabel.Name = "_versionLabel";
         _versionLabel.Size = new Size(60, 17);
         _versionLabel.Text = "版本 v0.0.0";

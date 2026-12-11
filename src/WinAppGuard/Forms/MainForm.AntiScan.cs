@@ -81,6 +81,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.ForeColor = SystemColors.GrayText;
             _npcapStatusLabel.IsLink = false;
             _npcapStatusLabel.ToolTipText = Localizer.T("反端口扫描已在设置里关闭，开启后才会连接 Npcap。");
+            CompleteNpcapStatus(expected: false, connected: false);
             return;
         }
 
@@ -98,6 +99,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.ToolTipText = Localizer.F(
                 "当前 Npcap 版本过旧，抓包功能已停用。点击用随包官方安装程序覆盖升级到 {0}（会弹一次 UAC）。",
                 NpcapInstaller.Version);
+            CompleteNpcapStatus(expected: enabled && serviceOnline, connected: false);
             return;
         }
 
@@ -110,6 +112,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.ForeColor = ThemePalette.Success;
             _npcapStatusLabel.IsLink = false;
             _npcapStatusLabel.ToolTipText = Localizer.T("WAG 正在通过 Npcap 抓包检测");
+            CompleteNpcapStatus(expected: enabled && serviceOnline, connected: collecting);
             return;
         }
 
@@ -120,6 +123,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.IsLink = true;
             _npcapStatusLabel.ToolTipText = Localizer.T(
                 "反端口扫描需要 Npcap。点击后用随包官方安装程序安装（会弹一次 UAC）。");
+            CompleteNpcapStatus(expected: enabled && serviceOnline, connected: false);
             return;
         }
 
@@ -129,6 +133,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.ForeColor = SystemColors.GrayText;
             _npcapStatusLabel.IsLink = false;
             _npcapStatusLabel.ToolTipText = Localizer.T("已请求服务重新开始采集，稍候会自动更新。");
+            CompleteNpcapStatus(expected: enabled && serviceOnline, connected: false);
             return;
         }
 
@@ -138,6 +143,7 @@ public sealed partial class MainForm
             _npcapStatusLabel.ForeColor = ThemePalette.Warning;
             _npcapStatusLabel.IsLink = false;
             _npcapStatusLabel.ToolTipText = Localizer.T("防护服务没有运行，无法连接 Npcap。请先启动服务。");
+            CompleteNpcapStatus(expected: false, connected: false);
             return;
         }
 
@@ -145,6 +151,19 @@ public sealed partial class MainForm
         _npcapStatusLabel.ForeColor = ThemePalette.Warning;
         _npcapStatusLabel.IsLink = true;
         _npcapStatusLabel.ToolTipText = Localizer.T("Npcap 已安装，但采集没有运行：点击让服务重新连接。");
+        CompleteNpcapStatus(expected: enabled && serviceOnline, connected: false);
+    }
+
+    /// <summary>
+    /// 记录 Npcap 状态供「服务：正常 / 异常」组合提示使用，并立即刷新状态栏。
+    /// </summary>
+    private void CompleteNpcapStatus(bool expected, bool connected)
+    {
+        _npcapExpected = expected;
+        _npcapConnected = connected;
+        _npcapSummary = _npcapStatusLabel.Text ?? string.Empty;
+        _npcapDetail = _npcapStatusLabel.ToolTipText ?? string.Empty;
+        RefreshCombinedServiceStatusLabel();
     }
 
     private void UpdateNpcapBanner(bool enabled, bool installed)

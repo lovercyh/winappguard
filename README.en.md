@@ -10,8 +10,10 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.6.0**
+> **Current release: 6.6.1**
 >
+> - Fixes five UI issues from 6.6.0: light mode after unchecking dark mode, summary table column resizing, truncated tab counts, dark-mode text on the new-program page, and high-DPI overlap on the settings page.
+> - Unifies the default UI font to Microsoft YaHei UI 9pt to reduce layout differences across Windows 10 / 11 and different languages; DPI scaling is preserved.
 > - Incident chains link processes, network flows, DNS, alerts and blocks into an explainable attack story.
 > - Dark mode and interactive Windows Toast notifications; dark mode applies after a restart.
 > - Three stories: script/macro delivery, LOLBin C2 and block evasion; verdict, block, trust and temporary block actions.

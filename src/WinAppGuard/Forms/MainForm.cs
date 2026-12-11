@@ -170,6 +170,19 @@ public partial class MainForm : Form
     /// <summary>服务是否可用（可用 = 规则页可读写；不可用 = 只读）。</summary>
     private bool _serviceAvailable;
 
+    // ---------- 6.6.1：状态栏「服务：正常 / 异常」组合状态 ----------
+    private bool _serviceHealthy;
+    private bool _serviceCanRepair;
+    private string _serviceDetailTooltip = string.Empty;
+
+    /// <summary>当前设置下是否依赖 Npcap（反端口扫描开启且服务在线）。</summary>
+    private bool _npcapExpected;
+
+    /// <summary>Npcap 当前是否真的在采集。</summary>
+    private bool _npcapConnected;
+    private string _npcapSummary = string.Empty;
+    private string _npcapDetail = string.Empty;
+
     /// <summary>每 5 秒探测一次服务状态（独立于"自动刷新连接"，关掉那个也要能发现服务停了）。</summary>
     private System.Windows.Forms.Timer? _serviceProbeTimer;
 
@@ -293,7 +306,6 @@ public partial class MainForm : Form
     /// </summary>
     private bool _reallyExit;
 
-    private ToolStripStatusLabel? _languageStatusLabel;
     private ContextMenuStrip? _languageMenu;
 
     /// <summary>
@@ -477,7 +489,7 @@ public partial class MainForm : Form
         LocalLog.English = Localizer.IsEnglish;
         ControlLocalizer.Apply(this);
         ControlLocalizer.ApplyTray(_trayMenu, _trayIcon);
-        SetupLanguageSwitch();
+        SetupStatusBarLayout();
 
         InitializeRuntime();
     }
@@ -662,37 +674,43 @@ public partial class MainForm : Form
     // 界面状态（窗口大小/位置、列宽）与快捷键
     // ==================================================================
 
-    /// <summary>3.2：状态栏语言入口。切换保存后提示重启，避免运行中重排所有控件。</summary>
-    private void SetupLanguageSwitch()
+    /// <summary>
+    /// 6.6.1：状态栏只保留最需要扫一眼的信息。
+    /// Npcap 状态和启动模式收进「服务」的悬浮提示里；
+    /// 规则数、刷新摘要、版本号始终显示，避免响应式隐藏后留出右侧空白。
+    /// </summary>
+    private void SetupStatusBarLayout()
     {
-        _languageStatusLabel = new ToolStripStatusLabel
-        {
-            IsLink = true,
-            Margin = new Padding(8, 3, 0, 2),
-        };
+        // StatusStrip 默认是 Table 布局；Table 下 Spring 会把最后一项挤到第二行
+        // （表现为版本号消失、右侧一大块空白）。状态栏需要水平堆叠布局。
+        _statusStrip.LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow;
 
-        _languageStatusLabel.Click += (_, _) => ShowLanguageMenu();
-        _statusStrip.Items.Add(_languageStatusLabel);
-        UpdateLanguageStatusLabel();
+        // Spring 必须关掉 AutoSize，否则它只取 0 宽，右侧条目不会贴边。
+        _springLabel.AutoSize = false;
+
+        // 右侧信息组固定右对齐，不依赖 Spring 的剩余宽度计算。
+        _statusRulesLabel.Alignment = ToolStripItemAlignment.Right;
+        _summaryLabel.Alignment = ToolStripItemAlignment.Right;
+        _versionLabel.Alignment = ToolStripItemAlignment.Right;
+
+        // 右对齐条目按集合顺序从右往左排；倒序加入后视觉上是：
+        // 已阻止程序 ← 刷新摘要 ← 版本号（版本号贴最右）。
+        _statusStrip.Items.Remove(_versionLabel);
+        _statusStrip.Items.Remove(_summaryLabel);
+        _statusStrip.Items.Remove(_statusRulesLabel);
+        _statusStrip.Items.Add(_versionLabel);
+        _statusStrip.Items.Add(_summaryLabel);
+        _statusStrip.Items.Add(_statusRulesLabel);
+
+        _npcapStatusLabel.Visible = false;
+        _startModeLabel.Visible = false;
+        _statusRulesLabel.Visible = true;
+        _summaryLabel.Visible = true;
+        _versionLabel.Visible = true;
+        _statusStrip.PerformLayout();
     }
 
-    private void UpdateLanguageStatusLabel()
-    {
-        if (_languageStatusLabel is null)
-        {
-            return;
-        }
-
-        _languageStatusLabel.Text = Localizer.IsEnglish
-            ? "Language: English"
-            : "语言：简体中文";
-
-        _languageStatusLabel.ToolTipText = Localizer.IsEnglish
-            ? "Switch the GUI language (restart required)."
-            : "切换界面语言（需要重启）。";
-    }
-
-    private void ShowLanguageMenu()
+    private void ShowLanguageMenu(Control? source = null)
     {
         _languageMenu?.Dispose();
         _languageMenu = new ContextMenuStrip();
@@ -722,8 +740,11 @@ public partial class MainForm : Form
             _languageMenu.Items.Add(item);
         }
 
-        _languageMenu.Show(_statusStrip, new Point(
-            Math.Max(0, _languageStatusLabel?.Bounds.Left ?? 0), -8));
+        var anchor = source ?? _headerLanguageButton;
+        if (anchor is not null)
+        {
+            _languageMenu.Show(anchor, new Point(0, anchor.Height + 4));
+        }
     }
 
     private void SelectLanguage(string language)
@@ -736,9 +757,14 @@ public partial class MainForm : Form
         _uiState.Language = language;
         _uiState.Save();
 
-        // 立即按新语言更新“重启提示”的语言；其它控件等重启后再刷新。
+        // 立即更新右上角按钮和提示的语言；其它控件等重启后再刷新。
         Localizer.Initialize(language);
-        UpdateLanguageStatusLabel();
+        if (_headerLanguageButton is not null)
+        {
+            _headerLanguageButton.Text = Localizer.IsEnglish
+                ? "Language: English"
+                : "语言：简体中文";
+        }
 
         var prompt = Localizer.IsEnglish
             ? "The language will take effect after WinAppGuard restarts.\n\nRestart now?"
@@ -1151,6 +1177,25 @@ public partial class MainForm : Form
     private void ShowRuntimeStatus()
     {
         _versionLabel.Text = Localizer.F("版本 v{0}", BuildVersionText());
+
+        // 6.6.1：本地反复发布时 ProductVersion 里的提交号不变，
+        // 用悬浮提示带上实际运行的 exe 路径和生成时间，方便确认「到底跑的是不是新包」。
+        try
+        {
+            var exePath = Application.ExecutablePath;
+            var buildTime = File.Exists(exePath)
+                ? File.GetLastWriteTime(exePath).ToString("yyyy-MM-dd HH:mm:ss")
+                : "?";
+
+            _versionLabel.ToolTipText = Localizer.IsEnglish
+                ? $"WinAppGuard {Application.ProductVersion}\nExecutable: {exePath}\nBuilt: {buildTime}"
+                : $"WinAppGuard {Application.ProductVersion}\n程序：{exePath}\n生成时间：{buildTime}";
+        }
+        catch (Exception)
+        {
+            _versionLabel.ToolTipText = Application.ProductVersion;
+        }
+
         _autoRefreshCheckBox.Text = Localizer.T("每 3 秒自动刷新");
 
         _startModeLabel.Text = _isAutostart
@@ -1295,9 +1340,10 @@ public partial class MainForm : Form
             ApplyRulesFilter(selectedRuleName);
             ApplyWhitelistFilter(selectedWhitelistName);
 
-            // 页签上挂数量：用户不用点进去就知道每一类有多少条。
-            _tabRules.Text = Localizer.F("黑名单（{0}）", _rules.Count);
-            _tabWhitelist.Text = Localizer.F("严格模式下白名单（{0}）", _whitelistRules.Count);
+            // 6.6.1：页签不再挂数量括号（窄窗口/高 DPI 下会被截断），
+            // 数量放到页面摘要与状态栏里展示。
+            _tabRules.Text = Localizer.T("黑名单");
+            _tabWhitelist.Text = Localizer.T("严格模式下白名单");
 
             _statusRulesLabel.Text = fromSnapshot
                 ? Localizer.F("已阻止程序：{0} 个（上次已知）", _blockedPaths.Count)
@@ -1312,10 +1358,9 @@ public partial class MainForm : Form
             }
             else
             {
-                // 状态栏的规则条数也要跟着走：以前只在启动时探一次，新建规则后一直显示旧数字。
-                _serviceStatusLabel.Text = Localizer.F("服务：运行中 · {0} 条规则", _appGuardRules.Count);
-                _serviceStatusLabel.ForeColor = ThemePalette.Success;
-                _serviceStatusLabel.IsLink = false;
+                // 6.6.1：状态栏只显示「服务：正常 / 异常」，规则条数放进悬浮提示。
+                _serviceHealthy = true;
+                RefreshCombinedServiceStatusLabel();
             }
 
             _rulesSummaryBase = Localizer.F("黑名单共 {0} 条", _rules.Count);
@@ -5766,11 +5811,19 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>状态栏「服务：未运行」被点击：启动服务（需要管理员）。</summary>
+    /// <summary>
+    /// 状态栏「服务：异常」被点击：服务没运行就启动服务；
+    /// 服务正常但 Npcap 异常，就转去安装 / 重连 Npcap。
+    /// </summary>
     private void OnServiceStatusLabelClick(object? sender, EventArgs e)
     {
-        if (_serviceAvailable)
+        if (_serviceHealthy || _serviceAvailable)
         {
+            if (_npcapExpected && !_npcapConnected)
+            {
+                OnNpcapStatusLabelClick(sender, e);
+            }
+
             return;
         }
 
@@ -6027,12 +6080,94 @@ public partial class MainForm : Form
            && error.Contains(
                ServiceProtocol.LegacyPipeName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 6.6.1：把「服务 + Npcap + 启动模式」合成状态栏上的一个入口。
+    ///
+    /// 正常时只显示「服务：正常」，异常时显示「服务：异常」；
+    /// 所有细节（服务版本、规则数、Npcap、启动模式、失败原因）都放到悬浮提示里。
+    /// </summary>
+    private void RefreshCombinedServiceStatusLabel()
+    {
+        if (_serviceStatusLabel is null)
+        {
+            return;
+        }
+
+        var npcapProblem = _npcapExpected && !_npcapConnected;
+        var healthy = _serviceHealthy && !npcapProblem;
+
+        var lines = new List<string>();
+
+        if (_serviceHealthy)
+        {
+            lines.Add(Localizer.T("防护服务：正常"));
+            if (_serviceDetailTooltip.Length > 0)
+            {
+                lines.Add(_serviceDetailTooltip);
+            }
+        }
+        else
+        {
+            lines.Add(Localizer.T("防护服务：异常"));
+            if (_serviceDetailTooltip.Length > 0)
+            {
+                lines.Add(_serviceDetailTooltip);
+            }
+        }
+
+        if (_npcapExpected)
+        {
+            if (_npcapSummary.Length > 0)
+            {
+                lines.Add(_npcapSummary);
+            }
+
+            if (_npcapDetail.Length > 0)
+            {
+                lines.Add(_npcapDetail);
+            }
+        }
+        else if (!_serviceHealthy && _npcapSummary.Length > 0)
+        {
+            // 服务离线时不要写成「反扫描已关闭」；Npcap 自己的说明更准确。
+            lines.Add(_npcapSummary);
+        }
+        else
+        {
+            lines.Add(Localizer.T("反端口扫描未启用，Npcap 状态不参与判断。"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(_startModeLabel.Text))
+        {
+            lines.Add(_startModeLabel.Text);
+        }
+
+        var canRepair = _serviceCanRepair || npcapProblem;
+        if (!healthy)
+        {
+            lines.Add(canRepair
+                ? Localizer.T("点击这里尝试修复：启动/重启防护服务，或安装/重连 Npcap。")
+                : Localizer.T("请按上面的原因处理；无法自动修复时请查看日志。"));
+        }
+
+        _serviceStatusLabel.Text = healthy
+            ? Localizer.T("服务：正常")
+            : Localizer.T("服务：异常");
+        _serviceStatusLabel.ForeColor = healthy ? ThemePalette.Success : ThemePalette.Danger;
+        _serviceStatusLabel.IsLink = canRepair;
+        _serviceStatusLabel.ToolTipText = string.Join(Environment.NewLine, lines);
+    }
+
     /// <summary>更新服务状态标签（自检直接调用它验证两种状态）。</summary>
     internal void UpdateServiceStatusLabel(ServiceStatus? status, string? error = null)
     {
         UpdateHealthPage(status);
         UpdateProgramProfilePage(status);
         UpdateNpcapStatusLabel(status);
+
+        _serviceHealthy = status is not null;
+        _serviceCanRepair = false;
+        _serviceDetailTooltip = string.Empty;
 
         if (status is null)
         {
@@ -6050,6 +6185,7 @@ public partial class MainForm : Form
                     "检测到旧版防护服务（WinAppGuard.Control.v3），它仍在运行。\n"
                     + "5.11 使用协议 v4，不能连接旧服务。\n"
                     + "请以管理员身份运行 WinAppGuardSetup.exe --install 升级服务。");
+                _serviceDetailTooltip = _serviceStatusLabel.ToolTipText;
 
                 _serviceAvailable = false;
                 _statusRulesLabel.Text = Localizer.T("防护服务版本不匹配（规则只读）");
@@ -6067,6 +6203,7 @@ public partial class MainForm : Form
                 _auditCollecting = false;
                 UpdateAuditControlsEnabled();
                 UpdateAuditStatusLabel();
+                RefreshCombinedServiceStatusLabel();
                 return;
             }
 
@@ -6108,6 +6245,7 @@ public partial class MainForm : Form
                 _serviceStatusLabel.ForeColor = ThemePalette.Warning;
                 _serviceStatusLabel.IsLink = false;
                 _serviceStatusLabel.ToolTipText = Localizer.T(tooltip);
+                _serviceDetailTooltip = _serviceStatusLabel.ToolTipText;
 
                 _serviceAvailable = false;
                 _statusRulesLabel.Text = Localizer.T(ruleReason);
@@ -6125,6 +6263,7 @@ public partial class MainForm : Form
                 _auditCollecting = false;
                 UpdateAuditControlsEnabled();
                 UpdateAuditStatusLabel();
+                RefreshCombinedServiceStatusLabel();
                 return;
             }
 
@@ -6142,6 +6281,10 @@ public partial class MainForm : Form
                       "规则页面在服务恢复前只读；查看连接和导出仍然可用。"
                     : "防护服务未安装：规则页面只读。\n" +
                       "请运行 WinAppGuardSetup.exe --install 安装服务。");
+            _serviceDetailTooltip = _serviceStatusLabel.ToolTipText;
+
+            // 已安装 → 点击启动服务；未安装 → 点击给出安装指引。两种都保持可点。
+            _serviceCanRepair = true;
 
             if (detail is not null)
             {
@@ -6178,6 +6321,7 @@ public partial class MainForm : Form
             _auditCollecting = false;
             UpdateAuditControlsEnabled();
             UpdateAuditStatusLabel();
+            RefreshCombinedServiceStatusLabel();
             return;
         }
 
@@ -6218,6 +6362,8 @@ public partial class MainForm : Form
                   ? $"\n已自动重建 {status.TamperRebuiltCount} 条被外部删除的规则" +
                     (status.LastTamperUtc is { } last ? $"（最近 {last.ToLocalTime():MM-dd HH:mm}）" : string.Empty)
                   : string.Empty);
+        _serviceDetailTooltip = _serviceStatusLabel.ToolTipText;
+        RefreshCombinedServiceStatusLabel();
 
         // 篡改提示：计数增加说明服务刚刚重建了规则（第一次同步不弹，避免启动即打扰）。
         if (_lastTamperRebuilt >= 0 && status.TamperRebuiltCount > _lastTamperRebuilt)
@@ -6257,8 +6403,27 @@ public partial class MainForm : Form
         _lastExpiredPurged = status.ExpiredPurgedCount;
     }
 
+    /// <summary>防止「改高度 → 标签页 Resize → 再次布局」形成递归。</summary>
+    private bool _layingOutSettingsSections;
+
     private void LayoutSettingsSections()
     {
+        if (_autostartPanel is null
+            || _privacyPanel is null
+            || _strictModePanel is null
+            || _toggleTaskXmlButton is null
+            || _taskXmlPanel is null)
+        {
+            return;
+        }
+
+        if (_layingOutSettingsSections)
+        {
+            return;
+        }
+
+        _layingOutSettingsSections = true;
+
         // 留出竖向滚动条和一点边距的位置。
         var width = _tabSettings.ClientSize.Width - 14;
         if (width < 600)
@@ -6283,6 +6448,82 @@ public partial class MainForm : Form
         _privacyPanel.Width = width;
         _strictModePanel.Width = width;
         _taskXmlPanel.Width = width;
+
+        // 6.6.1：严格模式说明是纯文字、没有滚动条，必须按实际换行后的高度
+        // 把分组撑开。固定 230px 在 Win11 较大的默认字体下会把最后几行裁掉。
+        _strictModePanel.PerformLayout();
+
+        // 优先用说明标签自己的宽度（它可能被 MaximumSize 限制得比面板窄）；
+        // 页面还没显示、尺寸无效时退回面板可视宽度。
+        var detailLabelWidth = _strictModeDetailLabel.ClientSize.Width;
+        if (detailLabelWidth < 60)
+        {
+            detailLabelWidth = _strictModePanel.DisplayRectangle.Width;
+        }
+
+        var detailTextWidth = Math.Max(
+            120,
+            detailLabelWidth - _strictModeDetailLabel.Padding.Horizontal);
+
+        // 字体/DPI 缩放比例从设计器里已缩放的「开机自启」高度反推。
+        var scale = _autostartPanel.Height / 248f;
+        if (float.IsNaN(scale) || scale <= 0)
+        {
+            scale = 1f;
+        }
+
+        int Scaled(int logical) => (int)Math.Round(logical * scale);
+
+        var measuredDetail = TextRenderer.MeasureText(
+            _strictModeDetailLabel.Text,
+            _strictModeDetailLabel.Font,
+            new Size(detailTextWidth, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+
+        // 多留一点余量，避免最后一行刚好贴住按钮条。
+        var requiredDetailHeight = measuredDetail.Height
+                                   + _strictModeDetailLabel.Padding.Vertical
+                                   + Scaled(6);
+        var chrome = Math.Max(0, _strictModePanel.Height - _strictModePanel.DisplayRectangle.Height);
+
+        var minimumPanelHeight = Scaled(230);
+        var requiredPanelHeight = chrome
+                                  + _strictModeStatusLabel.Height
+                                  + _strictModeButtons.Height
+                                  + requiredDetailHeight;
+
+        var panelHeight = Math.Max(minimumPanelHeight, requiredPanelHeight);
+
+        if (_strictModePanel.Height != panelHeight)
+        {
+            _strictModePanel.Height = panelHeight;
+        }
+
+        // 其它分区从上一个分区的 Bottom 往下排；严格模式高度变化后，
+        // 下面的按钮和任务定义面板也要跟着下移，不能压在一起。
+        var gap = Math.Max(1, Scaled(10));
+        var smallGap = Math.Max(1, Scaled(6));
+        var left = _autostartPanel.Left;
+        var nextTop = _autostartPanel.Top;
+
+        _autostartPanel.Location = new Point(left, nextTop);
+
+        if (_appearancePanel is not null)
+        {
+            _appearancePanel.Location = new Point(left, _autostartPanel.Bottom + gap);
+            nextTop = _appearancePanel.Bottom + gap;
+        }
+        else
+        {
+            nextTop = _autostartPanel.Bottom + gap;
+        }
+
+        _privacyPanel.Location = new Point(left, nextTop);
+        _strictModePanel.Location = new Point(left, _privacyPanel.Bottom + gap);
+        _toggleTaskXmlButton.Location = new Point(left, _strictModePanel.Bottom + gap);
+        _taskXmlPanel.Location = new Point(left, _toggleTaskXmlButton.Bottom + smallGap);
+
+        _layingOutSettingsSections = false;
     }
 
     // ==================================================================
@@ -6422,6 +6663,10 @@ public partial class MainForm : Form
             _trayLockdownItem.Enabled = _serviceAvailable && !enabled;
 
             _strictModeDetailLabel.Text = BuildStrictModeDetailText(enabled);
+
+            // 说明文字长度会随状态变化（未开启 / 生效中 / 临时锁网），
+            // 高度要立即重算，否则切换状态后又会裁掉最后几行。
+            LayoutSettingsSections();
         }
         catch (Exception ex)
         {

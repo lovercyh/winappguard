@@ -1467,6 +1467,17 @@ internal static class Program
     private static void RunUiCheck()
     {
         ApplySelfCheckTheme();
+
+        // 和产品启动路径保持一致：统一默认字体后再创建窗体。
+        try
+        {
+            UiFont.ApplyDefault();
+        }
+        catch (Exception ex)
+        {
+            W($"    ！应用统一字体失败：{ex.Message}");
+        }
+
         var results = new List<(string Title, bool Passed)>();
 
         W("################################################################");
@@ -1481,6 +1492,11 @@ internal static class Program
             // 自检只量布局：禁止启动任何后台服务（否则会写真实审计目录）。
         MainForm.SuppressBackgroundServices = true;
         form = new MainForm(isAutostart: false);
+
+            results.Add((
+                $"界面默认字体统一为 {UiFont.FamilyName} {UiFont.DefaultSizePoints}pt",
+                string.Equals(form.Font.Name, UiFont.FamilyName, StringComparison.OrdinalIgnoreCase)
+                && Math.Abs(form.Font.SizeInPoints - UiFont.DefaultSizePoints) < 0.1f));
 
             // 跳过运行期初始化：否则 OnLoad 会去读防火墙规则（需要管理员）并真的扫描一遍。
             // 这里只关心布局，不需要那些东西。
@@ -1608,6 +1624,9 @@ internal static class Program
             CheckSafetyNoticeFits(results, form);
             Check57UiWiring(results, form);
             Check58UiWiring(results, form);
+            CheckPageHelpWiring(results, form);
+            CheckStatusBarLayout(results, form, "默认窗口");
+            CheckHealthPageLayout(results, form, "默认窗口");
 
             hintLabel.Text = originalHint;
             detailLabel.Text = originalDetail;
@@ -1654,6 +1673,30 @@ internal static class Program
     private static void RunRenderDocs()
     {
         ApplySelfCheckTheme();
+
+        // 截图也要用和产品一致的默认字体。
+        // WAG_SELFCHECK_FONT_PT 可临时指定字号，用来看 125% / 150% 字体下的布局。
+        try
+        {
+            var fontSize = UiFont.DefaultSizePoints;
+            if (float.TryParse(
+                    Environment.GetEnvironmentVariable("WAG_SELFCHECK_FONT_PT"),
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var custom)
+                && custom > 0)
+            {
+                fontSize = custom;
+            }
+
+            Application.SetDefaultFont(
+                new Font(UiFont.FamilyName, fontSize, FontStyle.Regular, GraphicsUnit.Point));
+        }
+        catch (Exception ex)
+        {
+            W($"！应用统一字体失败：{ex.Message}");
+        }
+
         W("################################################################");
         W("#   生成 README 用的界面截图（离线 / 不需要管理员 / 不碰系统）    #");
         W("################################################################");
@@ -1968,14 +2011,15 @@ internal static class Program
             whitelistSummary.Text = "白名单共 1 个程序";
         }
 
+        // 6.6.1：页签不再显示数量括号，截图模式也不应再伪造它。
         if (TryGetField<TabPage>(form, "_tabRules", out var rulesTab))
         {
-            rulesTab.Text = "黑名单（3）";
+            rulesTab.Text = "黑名单";
         }
 
         if (TryGetField<TabPage>(form, "_tabWhitelist", out var whitelistTab))
         {
-            whitelistTab.Text = "严格模式下白名单（1）";
+            whitelistTab.Text = "严格模式下白名单";
         }
 
         if (TryGetField<Label>(form, "_selectionHintLabel", out var hint))
@@ -3598,6 +3642,72 @@ internal static class Program
     }
 
     /// <summary>检查「设置」页：三个分区互不重叠、宽度不越界，面板内部也不重叠。</summary>
+    /// <summary>
+    /// 6.6.1：页级「本页说明」的接线。
+    ///
+    /// 事件链页漏接过一次主题，点开后会落到默认的「联网连接」说明 ——
+    /// 这类错误不会报异常，只能靠断言把「每个页签映射到自己的主题」钉住。
+    /// </summary>
+    private static void CheckPageHelpWiring(List<(string Title, bool Passed)> results, MainForm form)
+    {
+        if (!TryGetField<TabControl>(form, "_tabControl", out var tabs)
+            || !TryGetField<TabPage>(form, "_tabConnections", out var connections)
+            || !TryGetField<TabPage>(form, "_tabIncidents", out var incidents))
+        {
+            results.Add(("页级说明：找得到联网连接 / 事件链页", false));
+            return;
+        }
+
+        var topicMethod = typeof(MainForm).GetMethod(
+            "CurrentHelpTopic", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        if (topicMethod is null)
+        {
+            results.Add(("页级说明：找得到 CurrentHelpTopic", false));
+            return;
+        }
+
+        string? TopicFor(TabPage page)
+        {
+            tabs.SelectedTab = page;
+            Application.DoEvents();
+            return topicMethod.Invoke(form, null)?.ToString();
+        }
+
+        // 事件链页的 SelectedIndexChanged 会去查询服务；自检不联网，先把它标记成加载中。
+        TrySetField(form, "_incidentLoading", true);
+        try
+        {
+            var connectionsTopic = TopicFor(connections);
+            var incidentsTopic = TopicFor(incidents);
+
+            CheckAssertion(results, "联网连接页的本页说明仍指向联网连接",
+                connectionsTopic == "Connections");
+            CheckAssertion(results, "事件链页有独立的本页说明，不再复用联网连接",
+                incidentsTopic == "Incidents");
+
+            // 主题对了还不够：正文也必须是事件链的，不能继续复用联网连接那段。
+            using var help = new HelpForm(HelpTopic.Incidents);
+            var helpBody = help.Controls
+                .OfType<Panel>()
+                .SelectMany(panel => panel.Controls.OfType<RichTextBox>())
+                .Select(box => box.Text)
+                .FirstOrDefault() ?? string.Empty;
+
+            CheckAssertion(results, "事件链页帮助正文是事件链说明",
+                (helpBody.Contains("事件链", StringComparison.Ordinal)
+                 || helpBody.Contains("incident chain", StringComparison.OrdinalIgnoreCase))
+                && !helpBody.Contains("按程序汇总", StringComparison.Ordinal)
+                && !helpBody.Contains("Summary by program", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            TrySetField(form, "_incidentLoading", false);
+            tabs.SelectedTab = connections;
+            Application.DoEvents();
+        }
+    }
+
     private static void CheckSettingsPage(List<(string Title, bool Passed)> results, MainForm form, string caseName)
     {
         if (!TrySelectTab(form, "_tabSettings"))
@@ -3612,7 +3722,7 @@ internal static class Program
         }
 
         var panels = new List<Control>();
-        foreach (var fieldName in new[] { "_autostartPanel", "_privacyPanel", "_strictModePanel", "_taskXmlPanel" })
+        foreach (var fieldName in new[] { "_autostartPanel", "_appearancePanel", "_privacyPanel", "_strictModePanel", "_taskXmlPanel" })
         {
             if (TryGetField<Control>(form, fieldName, out var panel))
             {
@@ -3678,6 +3788,238 @@ internal static class Program
             CheckInsideParent(results, $"[{caseName}] 严格模式面板：按钮条完整落在面板内", strictPanel, strictButtons);
             CheckNoOverlap(results, $"[{caseName}] 严格模式面板：两个按钮不重叠", strictButtons.Controls);
         }
+
+        CheckStrictModeDetailFits(results, form, $"[{caseName}] ");
+    }
+
+    /// <summary>
+    /// 状态栏条目不能互相压住，也不能超出窗口右边缘。
+    /// 固定宽度 + 大字体时用户看到的就是「底部乱码」。
+    /// </summary>
+    private static void CheckStatusBarLayout(
+        List<(string Title, bool Passed)> results, MainForm form, string prefix)
+    {
+        if (!TryGetField<StatusStrip>(form, "_statusStrip", out var strip))
+        {
+            results.Add(($"{prefix}找得到底部状态栏", false));
+            return;
+        }
+
+        var items = strip.Items
+            .Cast<ToolStripItem>()
+            .Where(item => item.Visible)
+            .ToList();
+
+        var overlap = false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            for (var j = i + 1; j < items.Count; j++)
+            {
+                if (items[i].Bounds.IntersectsWith(items[j].Bounds))
+                {
+                    W($"    ！状态栏重叠：{items[i].Text} ∩ {items[j].Text}");
+                    overlap = true;
+                }
+            }
+        }
+
+        results.Add(($"{prefix}状态栏条目互不重叠", !overlap));
+
+        var right = items.Count == 0 ? 0 : items.Max(item => item.Bounds.Right);
+        W($"    状态栏：右边界 {right}px / 可用 {strip.ClientSize.Width}px，可见条目 {items.Count}");
+        results.Add(($"{prefix}状态栏内容不超出窗口（{right} / {strip.ClientSize.Width}）",
+            right <= strip.ClientSize.Width + 1));
+
+        if (TryGetField<ToolStripStatusLabel>(form, "_versionLabel", out var statusVersionLabel))
+        {
+            results.Add(($"{prefix}状态栏版本号始终显示", statusVersionLabel.Visible));
+        }
+
+        // 6.6.1：Npcap / 启动模式收进「服务」悬浮提示，状态栏不再单独占位；
+        // 语言入口必须始终可见，否则用户找不到切换语言。
+        if (TryGetField<ToolStripStatusLabel>(form, "_npcapStatusLabel", out var npcapLabel))
+        {
+            results.Add(($"{prefix}状态栏不再单独显示 Npcap", !npcapLabel.Visible));
+        }
+
+        if (TryGetField<ToolStripStatusLabel>(form, "_startModeLabel", out var startModeLabel))
+        {
+            results.Add(($"{prefix}状态栏不再单独显示启动模式", !startModeLabel.Visible));
+        }
+
+        if (TryGetField<Button>(form, "_headerLanguageButton", out var headerLanguageButton))
+        {
+            results.Add(($"{prefix}右上角有固定语言入口",
+                headerLanguageButton.Visible && !string.IsNullOrWhiteSpace(headerLanguageButton.Text)));
+        }
+        else
+        {
+            results.Add(($"{prefix}找得到右上角语言入口", false));
+        }
+
+        // 6.6.1：连接页切到「按程序汇总」时，状态栏摘要会变长；
+        // 验证响应式布局不会把「服务」压扁，也不会让内容溢到窗口外。
+        if (TryGetField<ToolStripStatusLabel>(form, "_summaryLabel", out var summaryLabel))
+        {
+            var originalSummary = summaryLabel.Text;
+            summaryLabel.Text = "最后刷新：19:09:14    显示 22 个程序（71 条连接） / 共 71 条连接";
+            Application.DoEvents();
+
+            var visibleAfter = strip.Items
+                .Cast<ToolStripItem>()
+                .Where(item => item.Visible)
+                .ToList();
+
+            var compressed = visibleAfter.Any(item =>
+                !string.Equals(item.Name, "_springLabel", StringComparison.Ordinal)
+                && item.Width + 1 < item.GetPreferredSize(Size.Empty).Width);
+
+            var serviceItem = visibleAfter.FirstOrDefault(i => i.Name == "_serviceStatusLabel");
+            var serviceNotCompressed = serviceItem is not null
+                                       && serviceItem.Width + 1
+                                       >= serviceItem.GetPreferredSize(Size.Empty).Width;
+            var rightAfter = visibleAfter.Count == 0 ? 0 : visibleAfter.Max(i => i.Bounds.Right);
+
+            W($"    长摘要后：服务宽={serviceItem?.Width} 可见条目={visibleAfter.Count} " +
+              $"右边界={rightAfter} / {strip.ClientSize.Width}");
+
+            results.Add(($"{prefix}长摘要时状态栏条目不被压缩", !compressed));
+            results.Add(($"{prefix}长摘要时服务状态不被压缩", serviceNotCompressed));
+            results.Add(($"{prefix}长摘要时状态栏不超出窗口",
+                rightAfter <= strip.ClientSize.Width + 1));
+            results.Add(($"{prefix}长摘要时版本号仍然显示",
+                visibleAfter.Any(i => i.Name == "_versionLabel" && i.Visible)));
+
+            summaryLabel.Text = originalSummary;
+            Application.DoEvents();
+        }
+
+        // 6.6.1：服务离线时应显示「服务：异常」，悬浮提示里要能看到启动模式和 Npcap 信息。
+        if (TryGetField<ToolStripStatusLabel>(form, "_serviceStatusLabel", out var serviceLabel)
+            && TryGetField<ToolStripStatusLabel>(form, "_startModeLabel", out var startMode))
+        {
+            form.UpdateServiceStatusLabel(null);
+            Application.DoEvents();
+
+            var tip = serviceLabel.ToolTipText ?? string.Empty;
+            results.Add(($"{prefix}服务离线时显示「异常」",
+                serviceLabel.Text == Localizer.T("服务：异常")));
+            results.Add(($"{prefix}服务悬浮提示包含启动模式",
+                tip.Contains(startMode.Text ?? string.Empty, StringComparison.Ordinal)));
+            results.Add(($"{prefix}服务悬浮提示包含 Npcap",
+                tip.Contains("Npcap", StringComparison.OrdinalIgnoreCase)));
+
+            // 模拟「服务正常 + Npcap 已连接」：状态栏应只显示「服务：正常」。
+            TrySetField(form, "_serviceHealthy", true);
+            TrySetField(form, "_serviceCanRepair", false);
+            TrySetField(form, "_serviceDetailTooltip", "服务版本 6.6.1，协议 v4。");
+            TrySetField(form, "_npcapExpected", true);
+            TrySetField(form, "_npcapConnected", true);
+            TrySetField(form, "_npcapSummary", "Npcap：已连接（1.90）");
+            TrySetField(form, "_npcapDetail", string.Empty);
+            InvokePrivate(form, "RefreshCombinedServiceStatusLabel", null);
+            Application.DoEvents();
+
+            results.Add(($"{prefix}服务和 Npcap 都正常时显示「服务：正常」",
+                serviceLabel.Text == Localizer.T("服务：正常")));
+
+            if (_renderUi)
+            {
+                form.PerformLayout();
+                Application.DoEvents();
+                RenderForm(form, $"ui-statusbar-{Sanitize(prefix)}.png");
+            }
+
+            // 模拟「服务正常但 Npcap 断开」：应显示「服务：异常」且可点击修复。
+            TrySetField(form, "_npcapConnected", false);
+            TrySetField(form, "_npcapSummary", "Npcap：未连接（点击安装）");
+            InvokePrivate(form, "RefreshCombinedServiceStatusLabel", null);
+            Application.DoEvents();
+
+            results.Add(($"{prefix}Npcap 断开时显示「服务：异常」",
+                serviceLabel.Text == Localizer.T("服务：异常")));
+            results.Add(($"{prefix}Npcap 断开时状态入口可点击修复", serviceLabel.IsLink));
+        }
+        else
+        {
+            results.Add(($"{prefix}找得到服务状态入口", false));
+        }
+    }
+
+    /// <summary>
+    /// 健康度页：ETW 区块和模块列表都要按文字高度自适应；内容超出时可滚动，不能直接被裁掉。
+    /// </summary>
+    private static void CheckHealthPageLayout(
+        List<(string Title, bool Passed)> results, MainForm form, string prefix)
+    {
+        if (!TrySelectTab(form, "_tabDetectionHealth")
+            || !TryGetField<TabPage>(form, "_tabDetectionHealth", out var tab)
+            || !TryGetField<Label>(form, "_etwHealthLabel", out var etw)
+            || !TryGetField<Label>(form, "_moduleHealthLabel", out var modules))
+        {
+            results.Add(($"{prefix}找得到健康度页/两个状态区", false));
+            return;
+        }
+
+        results.Add(($"{prefix}健康度页内容超出时可滚动", tab.AutoScroll));
+        results.Add(($"{prefix}健康度页两个状态区都有实际高度", etw.Height > 0 && modules.Height > 0));
+
+        var original = modules.Text;
+        modules.Text = string.Join(
+            Environment.NewLine,
+            Enumerable.Repeat("测试模块    运行中    采集中", 14));
+        tab.PerformLayout();
+        Application.DoEvents();
+
+        var textWidth = Math.Max(120, modules.ClientSize.Width - modules.Padding.Horizontal);
+        var measured = TextRenderer.MeasureText(
+            modules.Text,
+            modules.Font,
+            new Size(textWidth, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+        var needed = measured.Height + modules.Padding.Vertical;
+
+        W($"    模块健康度：需要 {needed}px / 实际高度 {modules.Height}px");
+        results.Add(($"{prefix}模块健康度不会被裁掉（需 {needed}px / 实高 {modules.Height}px）",
+            modules.Height >= needed));
+
+        modules.Text = original;
+        tab.PerformLayout();
+        Application.DoEvents();
+
+        TrySelectTab(form, "_tabConnections");
+    }
+
+    /// <summary>
+    /// 严格模式说明是纯文字、没有滚动条；高度不够就会把最后几行裁掉。
+    /// 这条断言用真实字体量一次换行后的高度，能抓住「Win11 较大默认字体」这类问题。
+    /// </summary>
+    private static void CheckStrictModeDetailFits(
+        List<(string Title, bool Passed)> results, MainForm form, string prefix)
+    {
+        if (!TryGetField<Label>(form, "_strictModeDetailLabel", out var detail))
+        {
+            results.Add(($"{prefix}找得到严格模式说明文字", false));
+            return;
+        }
+
+        var textWidth = Math.Max(120, detail.ClientSize.Width - detail.Padding.Horizontal);
+        var measured = TextRenderer.MeasureText(
+            detail.Text,
+            detail.Font,
+            new Size(textWidth, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+
+        var needed = measured.Height + detail.Padding.Vertical;
+        var available = detail.ClientSize.Height;
+
+        if (needed > available)
+        {
+            W($"    ！严格模式说明被裁：需要 {needed}px / 实际 {available}px（文本宽 {textWidth}px）");
+        }
+
+        results.Add(($"{prefix}严格模式说明完整显示（需 {needed}px / 实高 {available}px）",
+            needed <= available));
     }
 
     private static bool TrySelectTab(MainForm form, string tabFieldName)
@@ -3983,6 +4325,42 @@ internal static class Program
                 balloon.Enabled == modeEnabled);
             CheckAssertion(results, "默认阻止开关跟随主模式可用状态",
                 defaultBlock.Enabled == modeEnabled);
+
+            // 6.6.1：用户报过深色模式下本页出现黑字不可见。
+            // 复选框是在代码里创建的，不会被设计器的深色主题自动改前景色。
+            if (ThemePalette.IsDark
+                && TryGetField<CheckBox>(form, "_firstSeenOnlyNewCheckBox", out var onlyNew))
+            {
+                CheckAssertion(results, "深色模式下新程序页复选框文字是浅色",
+                    balloon.ForeColor.GetBrightness() > 0.55f
+                    && onlyNew.ForeColor.GetBrightness() > 0.55f);
+
+                // 禁用复选框的原生文字颜色不受 ForeColor 控制，必须验证实际绘制结果：
+                // 把控件画到离屏位图里，数一下右侧文字区有多少亮像素。
+                if (!balloon.Enabled)
+                {
+                    using var bitmap = new Bitmap(
+                        Math.Max(1, balloon.Width), Math.Max(1, balloon.Height));
+                    balloon.DrawToBitmap(
+                        bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
+
+                    var brightPixels = 0;
+                    for (var y = 0; y < bitmap.Height; y++)
+                    {
+                        for (var x = bitmap.Width / 3; x < bitmap.Width; x++)
+                        {
+                            var pixel = bitmap.GetPixel(x, y);
+                            if (pixel.R + pixel.G + pixel.B > 360)
+                            {
+                                brightPixels++;
+                            }
+                        }
+                    }
+
+                    CheckAssertion(results, "深色模式下禁用的复选框文字实绘可见",
+                        brightPixels > 50);
+                }
+            }
             CheckAssertion(results, "新程序页有刷新按钮",
                 TryGetField<Button>(form, "_firstSeenRefreshButton", out var refresh)
                 && refresh.Text.Contains("刷新", StringComparison.Ordinal));
@@ -4080,6 +4458,38 @@ internal static class Program
                 summaryGrid.Rows.Count > 0
                 && summaryGrid.Rows[0].DataBoundItem is ConnectionSummaryItem item
                 && !string.IsNullOrEmpty(item.ProcessPath));
+
+            // 6.6.1：用户报过「取消勾选按程序汇总后拖不了列宽」。
+            // 汇总表是另一张表，必须单独挂 GridColumnResizer，并真的量一次拖动结果。
+            CheckAssertion(results, "汇总表已挂列宽拖动器",
+                TryGetField<object>(form, "_summaryColumnResizer", out var summaryResizer)
+                && summaryResizer is not null);
+
+            var summaryColumn = summaryGrid.Columns[nameof(ConnectionSummaryItem.PidText)];
+            if (summaryColumn is not null)
+            {
+                summaryGrid.FirstDisplayedScrollingColumnIndex = summaryColumn.Index;
+                Application.DoEvents();
+
+                var summaryRect = summaryGrid.GetColumnDisplayRectangle(
+                    summaryColumn.Index, cutOverflow: true);
+                var summaryDivider = summaryRect.Right - 1;
+                var summaryHeaderY = Math.Max(2, summaryGrid.ColumnHeadersHeight / 2);
+                var summaryBefore = summaryColumn.Width;
+
+                SendMouse(summaryGrid, WmLeftButtonDown, summaryDivider, summaryHeaderY);
+                SendMouse(summaryGrid, WmMouseMove, summaryDivider + 40, summaryHeaderY);
+                SendMouse(summaryGrid, WmLeftButtonUp, summaryDivider + 40, summaryHeaderY);
+                Application.DoEvents();
+
+                W($"    汇总表 PID 列：{summaryBefore} → {summaryColumn.Width}（期望 {summaryBefore + 40}）");
+                CheckAssertion(results, "汇总表拖动列宽后宽度真的改变",
+                    summaryColumn.Width == summaryBefore + 40);
+            }
+            else
+            {
+                CheckAssertion(results, "汇总表有可测试的 PID 列", false);
+            }
 
             summaryCheck.Checked = false;
             Application.DoEvents();
@@ -9617,7 +10027,7 @@ internal static class Program
 
         // 5) 设置页四个分区不重叠。
         var settingsParts = new List<Control>();
-        foreach (var name in new[] { "_autostartPanel", "_privacyPanel", "_strictModePanel", "_taskXmlPanel" })
+        foreach (var name in new[] { "_autostartPanel", "_appearancePanel", "_privacyPanel", "_strictModePanel", "_taskXmlPanel" })
         {
             if (TryGetField<Control>(form, name, out var part))
             {
@@ -9626,6 +10036,14 @@ internal static class Program
         }
 
         CheckNoOverlapList(results, "[150%] 设置页四个分区互不重叠", settingsParts);
+
+        // 切到设置页后再量严格模式说明：隐藏页面的 Label 尺寸不可信。
+        TrySelectTab(form, "_tabSettings");
+        Application.DoEvents();
+        CheckStrictModeDetailFits(results, form, "[150%] ");
+
+        CheckStatusBarLayout(results, form, "[150%] ");
+        CheckHealthPageLayout(results, form, "[150%] ");
 
         // 5) 记录页第三行（开关 + 下拉框）不重叠。
         if (TryGetField<TabPage>(form, "_tabAudit", out var auditTab))
@@ -9675,6 +10093,14 @@ internal static class Program
         if (!TryGetField<Label>(form, "_safetyNoticeLabel", out var label))
         {
             results.Add(("找得到顶部安全横幅 _safetyNoticeLabel", false));
+            return;
+        }
+
+        // 6.6.0 起这条横幅默认隐藏（说明改到了「本页说明」里），
+        // 隐藏标签不参与布局，再断言它的宽度只会制造假失败。
+        if (!label.Visible)
+        {
+            results.Add(("顶部安全横幅当前隐藏，跳过宽度断言", true));
             return;
         }
 

@@ -18,13 +18,16 @@ public sealed partial class MainForm
             Text = Localizer.T("检测健康度"),
             Padding = new Padding(12),
             UseVisualStyleBackColor = true,
+            // 6.6.1：模块健康度行数会随字体大小变化；内容超出时滚动，而不是被底部裁掉。
+            AutoScroll = true,
         };
 
         _etwHealthLabel = new Label
         {
+            // 高度在 LayoutHealthPage 里按实际换行结果设置；
+            // 固定 250px 或单纯 AutoSize+Dock 在大字体下都可能被父容器可视高度截断。
             AutoSize = false,
-            Dock = DockStyle.Top,
-            Height = 250,
+            Location = new Point(0, 0),
             Font = new Font(Font, FontStyle.Regular),
             Text = Localizer.T("进程 ETW：状态未知"),
         };
@@ -32,13 +35,79 @@ public sealed partial class MainForm
         _moduleHealthLabel = new Label
         {
             AutoSize = false,
-            Dock = DockStyle.Fill,
+            Location = new Point(0, 0),
             Text = string.Empty,
         };
+
+        _etwHealthLabel.TextChanged += (_, _) => LayoutHealthPage();
+        _moduleHealthLabel.TextChanged += (_, _) => LayoutHealthPage();
+        _tabDetectionHealth.Resize += (_, _) => LayoutHealthPage();
 
         _tabDetectionHealth.Controls.Add(_moduleHealthLabel);
         _tabDetectionHealth.Controls.Add(_etwHealthLabel);
         _tabControl.Controls.Add(_tabDetectionHealth);
+
+        LayoutHealthPage();
+    }
+
+    private bool _layingOutHealthPage;
+
+    /// <summary>
+    /// 6.6.1：按实际文字高度给健康度页的两个区块定高，并设置滚动范围。
+    ///
+    /// 模块行数会随字体大小变化，直接 Dock=Fill 会把最后几行裁掉；
+    /// 单纯 AutoSize + Dock 也可能被父容器的可视高度限制住。
+    /// </summary>
+    private void LayoutHealthPage()
+    {
+        if (_layingOutHealthPage
+            || _tabDetectionHealth is null
+            || _etwHealthLabel is null
+            || _moduleHealthLabel is null)
+        {
+            return;
+        }
+
+        _layingOutHealthPage = true;
+
+        try
+        {
+            // 始终预留纵向滚动条的宽度，避免「滚动条出现 → 变窄 → 换行更多」来回抖动。
+            var width = Math.Max(
+                120,
+                _tabDetectionHealth.ClientSize.Width
+                - _tabDetectionHealth.Padding.Horizontal
+                - SystemInformation.VerticalScrollBarWidth);
+
+            _etwHealthLabel.Width = width;
+            _etwHealthLabel.Height = MeasureLabelHeight(_etwHealthLabel, width);
+
+            _moduleHealthLabel.Width = width;
+            _moduleHealthLabel.Height = MeasureLabelHeight(_moduleHealthLabel, width);
+
+            _etwHealthLabel.Location = new Point(0, 0);
+            _moduleHealthLabel.Location = new Point(0, _etwHealthLabel.Bottom + 10);
+
+            _tabDetectionHealth.AutoScrollMinSize = new Size(
+                0,
+                _moduleHealthLabel.Bottom + _tabDetectionHealth.Padding.Bottom);
+        }
+        finally
+        {
+            _layingOutHealthPage = false;
+        }
+    }
+
+    private static int MeasureLabelHeight(Label label, int width)
+    {
+        var textWidth = Math.Max(40, width - label.Padding.Horizontal);
+        var measured = TextRenderer.MeasureText(
+            label.Text,
+            label.Font,
+            new Size(textWidth, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+
+        return measured.Height + label.Padding.Vertical + 2;
     }
 
     private void UpdateHealthPage(ServiceStatus? status)

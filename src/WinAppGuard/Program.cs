@@ -109,12 +109,23 @@ internal static class Program
         // 5) 启动界面。
         ApplicationConfiguration.Initialize();
 
+        // 6.6.1：固定 UI 字体，避免不同 Windows 版本 / 语言使用不同系统默认字体，
+        // 导致同一套设计器坐标在不同机器上比例不一致。必须在创建窗口之前调用。
+        try
+        {
+            UiFont.ApplyDefault();
+        }
+        catch (Exception ex)
+        {
+            LocalLog.Warning("[WAG-UI-FONT-001] Failed to apply the unified UI font.", ex);
+        }
+
         // 6.6.0：深色模式必须在创建任何窗口之前设置；切换后要求重启。
         try
         {
             Application.SetColorMode(AppSettings.Load().DarkModeEnabled
                 ? SystemColorMode.Dark
-                : SystemColorMode.System);
+                : SystemColorMode.Classic);
         }
         catch (Exception ex)
         {

@@ -9,6 +9,7 @@ namespace WinAppGuard.Forms;
 public sealed partial class MainForm
 {
     private Button _pageHelpButton = null!;
+    private Button _headerLanguageButton = null!;
 
     private void InitializePageHelpButton()
     {
@@ -28,8 +29,24 @@ public sealed partial class MainForm
             help.ShowDialog(this);
         };
 
+        // 6.6.1：语言入口不再只依赖状态栏，右上角也固定一个，避免窗口较窄或
+        // 鼠标停在版本号上（悬浮提示会盖住右下角）时找不到切换入口。
+        _headerLanguageButton = new Button
+        {
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(_pageHelpButton.Left - 158, 16),
+            Size = new Size(150, 28),
+            Text = Localizer.IsEnglish ? "Language: English" : "语言：简体中文",
+            FlatStyle = FlatStyle.System,
+            TabStop = false,
+        };
+
+        _headerLanguageButton.Click += (_, _) => ShowLanguageMenu(_headerLanguageButton);
+
         Controls.Add(_pageHelpButton);
+        Controls.Add(_headerLanguageButton);
         _pageHelpButton.BringToFront();
+        _headerLanguageButton.BringToFront();
     }
 
     private HelpTopic CurrentHelpTopic()
@@ -62,6 +79,7 @@ public sealed partial class MainForm
         if (page == _tabDns) return HelpTopic.Dns;
         if (page == _tabFirstSeenPrograms) return HelpTopic.FirstSeen;
         if (page == _tabSettings) return HelpTopic.Settings;
+        if (page == _tabIncidents) return HelpTopic.Incidents;
         if (page == _tabNetworkDetection) return HelpTopic.NetworkDetection;
         if (page == _tabDetectionHealth) return HelpTopic.Health;
         if (page == _tabProgramProfiles) return HelpTopic.Profiles;

@@ -14,8 +14,8 @@
     <AssemblyName>WinAppGuardSvc</AssemblyName>
     <RootNamespace>WinAppGuard.Service</RootNamespace>
 
-    <Version>6.6.0</Version>
-    <FileVersion>6.6.0</FileVersion>
+    <Version>6.6.1</Version>
+    <FileVersion>6.6.1</FileVersion>
     <Company>lovercyh</Company>
     <Copyright>Copyright © 2026 lovercyh</Copyright>
   </PropertyGroup>

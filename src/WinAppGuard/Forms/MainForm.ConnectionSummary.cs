@@ -26,6 +26,7 @@ public sealed partial class MainForm
 
     private CheckBox _connectionSummaryCheckBox = null!;
     private DataGridViewBuffered _connectionSummaryGrid = null!;
+    private GridColumnResizer? _summaryColumnResizer;
 
     private ConnectionViewMode _connectionViewMode = ConnectionViewMode.Detail;
     private ConnectionSummarySortColumn _summarySortColumn = ConnectionSummarySortColumn.None;
@@ -120,6 +121,7 @@ public sealed partial class MainForm
 
         _connectionSummarySource.DataSource = _connectionSummary;
         _connectionSummaryGrid.DataSource = _connectionSummarySource;
+        _summaryColumnResizer = new GridColumnResizer(_connectionSummaryGrid);
 
         _tabConnections.Controls.Add(_connectionSummaryGrid);
 
@@ -269,6 +271,11 @@ public sealed partial class MainForm
 
     private void OnSummaryGridColumnHeaderMouseClick(object? sender, DataGridViewCellMouseEventArgs e)
     {
+        if (_summaryColumnResizer?.ConsumeHeaderClickSuppression() == true)
+        {
+            return;
+        }
+
         if (e.ColumnIndex < 0 || e.ColumnIndex >= _connectionSummaryGrid.Columns.Count)
         {
             return;

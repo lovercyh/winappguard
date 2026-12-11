@@ -26,6 +26,7 @@ internal enum HelpTopic
     NetworkDetection,
     Health,
     Profiles,
+    Incidents,
 }
 
 /// <summary>
@@ -134,6 +135,7 @@ internal sealed class HelpForm : Form
                 HelpTopic.Settings => "Settings",
                 HelpTopic.NetworkDetection => "Network attack detection",
                 HelpTopic.Health => "Health",
+                HelpTopic.Incidents => "Incident chains",
                 _ => "Program profiles",
             }
             : topic switch
@@ -157,6 +159,7 @@ internal sealed class HelpForm : Form
                 HelpTopic.Settings => "设置",
                 HelpTopic.NetworkDetection => "反网络攻击",
                 HelpTopic.Health => "检测健康度",
+                HelpTopic.Incidents => "事件链",
                 _ => "程序画像",
             };
 
@@ -313,6 +316,16 @@ internal sealed class HelpForm : Form
             "用这里可以快速判断问题出在服务、Npcap、ETW 还是某个具体采集器；" +
             "如果某一项显示失败，先看对应页面的状态和日志。",
 
+        HelpTopic.Incidents =>
+            "把进程、网络、DNS、告警和阻断串成一条可解释的事件链，用来回答「发生了什么、涉及哪个程序、下一步做了什么」。\r\n\r\n" +
+            "用法：\r\n" +
+            "· 上方三个开关分别控制「脚本投递」「LOLBin C2」「阻止规避」三类 Story；关闭后不再生成对应链。\r\n" +
+            "· 可按状态、类型和最低置信度（≥60 / ≥80）筛选；每 3 秒自动刷新可以关闭。\r\n" +
+            "· 选中链后，右侧可在「时间线」和「进程树」之间切换；下方显示选中节点的详情。\r\n" +
+            "· 可以标记误报、拦截程序、加入信任、临时阻断节点里的远端连接，或导出 JSON/Markdown 证据。\r\n\r\n" +
+            "边界：证据只保存在本机，命令行原文不落库；HTTPS 正文不可见；高置信度只代表关联更强，不是已经证明攻击成功；" +
+            "本页只告警并按你的操作处置，不会自动拦截。",
+
         HelpTopic.Profiles =>
             "按程序汇总运行期元数据：告警数、冷启动、服务实例、LOLBin 等。\r\n\r\n" +
             "用于发现行为异常或长期未见的程序；不保存命令正文、HTTPS 内容或文件内容。",
@@ -468,6 +481,16 @@ internal sealed class HelpForm : Form
             "Shows whether collection modules are running, recent errors and event counters.\r\n\r\n" +
             "Use this page to tell whether a problem is in the service, Npcap, ETW or a specific collector. " +
             "If a module fails, check its page and the logs.",
+
+        HelpTopic.Incidents =>
+            "Links processes, network flows, DNS, alerts and blocks into an explainable incident chain: what happened, which program was involved, and what was done next.\r\n\r\n" +
+            "Usage:\r\n" +
+            "· The three switches control the script delivery, LOLBin C2 and block evasion stories; turn one off to stop producing that chain type.\r\n" +
+            "· Filter by status, story type and minimum confidence (≥60 / ≥80); 3-second auto refresh can be turned off.\r\n" +
+            "· Select a chain, then switch the right pane between Timeline and Process tree; the bottom shows the selected node.\r\n" +
+            "· Mark a false positive, block the program, add it to trust, temporarily block a node's remote connection, or export JSON/Markdown evidence.\r\n\r\n" +
+            "Limits: evidence stays on this machine and raw command lines are not stored; HTTPS payloads are not visible; high confidence means stronger correlation, not proof of a successful attack. " +
+            "This page alerts and acts only when you click; nothing is blocked automatically.",
 
         HelpTopic.Profiles =>
             "Per-program runtime metadata: alert counts, cold starts, service instances, LOLBins and more.\r\n\r\n" +

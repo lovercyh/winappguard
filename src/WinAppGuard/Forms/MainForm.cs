@@ -757,13 +757,16 @@ public partial class MainForm : Form
         _uiState.Language = language;
         _uiState.Save();
 
-        // 立即更新右上角按钮和提示的语言；其它控件等重启后再刷新。
+        // 立即更新右上角按钮的悬浮提示；按钮文字固定为 Language，其它控件等重启后再刷新。
         Localizer.Initialize(language);
         if (_headerLanguageButton is not null)
         {
-            _headerLanguageButton.Text = Localizer.IsEnglish
-                ? "Language: English"
-                : "语言：简体中文";
+            _headerLanguageButton.Text = "Language";
+            _toolTip.SetToolTip(
+                _headerLanguageButton,
+                Localizer.IsEnglish
+                    ? "Current language: English (restart after switching)"
+                    : "当前语言：简体中文（切换后需要重启）");
         }
 
         var prompt = Localizer.IsEnglish

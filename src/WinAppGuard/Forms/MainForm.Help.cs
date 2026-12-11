@@ -36,10 +36,16 @@ public sealed partial class MainForm
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             Location = new Point(_pageHelpButton.Left - 158, 16),
             Size = new Size(150, 28),
-            Text = Localizer.IsEnglish ? "Language: English" : "语言：简体中文",
+            // 用英文单词做入口，其他语言的用户也能找到；当前语言放到悬浮提示里。
+            Text = "Language",
             FlatStyle = FlatStyle.System,
             TabStop = false,
         };
+        _toolTip.SetToolTip(
+            _headerLanguageButton,
+            Localizer.IsEnglish
+                ? "Current language: English (restart after switching)"
+                : "当前语言：简体中文（切换后需要重启）");
 
         _headerLanguageButton.Click += (_, _) => ShowLanguageMenu(_headerLanguageButton);
 

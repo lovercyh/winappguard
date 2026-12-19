@@ -47,7 +47,7 @@ internal sealed class HistoryDatabase : IDisposable
     private readonly object _gate = new();
     private readonly string _path;
     private readonly bool _readOnly;
-    private const int CurrentSchemaVersion = 2;
+    private const int CurrentSchemaVersion = 3;
 
     private SqliteConnection? _connection;
     private bool _disposed;
@@ -93,7 +93,266 @@ internal sealed class HistoryDatabase : IDisposable
             command.Parameters.AddWithValue("@remote", auditEvent.RemoteAddress);
             command.Parameters.AddWithValue("@payload", auditEvent.ToJsonLine());
             command.ExecuteNonQuery();
+
+            if (auditEvent.Kind == AuditEventKind.Blocked && !string.IsNullOrWhiteSpace(auditEvent.RuleName))
+            {
+                using var stats = CreateCommandLocked();
+                stats.CommandText =
+                    "INSERT INTO rule_hit_stats(rule_name, action, hit_count, first_hit_utc, last_hit_utc, " +
+                    "last_program, last_remote, last_filter_id, updated_utc) " +
+                    "VALUES (@name, 'block', 1, @time, @time, @program, @remote, @fid, @time) " +
+                    "ON CONFLICT(rule_name) DO UPDATE SET " +
+                    "hit_count = hit_count + 1, " +
+                    "last_hit_utc = excluded.last_hit_utc, " +
+                    "last_program = excluded.last_program, " +
+                    "last_remote = excluded.last_remote, " +
+                    "last_filter_id = excluded.last_filter_id, " +
+                    "updated_utc = excluded.updated_utc;";
+                var time = auditEvent.TimeUtc.ToUniversalTime()
+                    .ToString("O", CultureInfo.InvariantCulture);
+                stats.Parameters.AddWithValue("@name", auditEvent.RuleName);
+                stats.Parameters.AddWithValue("@time", time);
+                stats.Parameters.AddWithValue("@program", auditEvent.ProcessPath);
+                stats.Parameters.AddWithValue(
+                    "@remote",
+                    string.IsNullOrEmpty(auditEvent.RemoteAddress)
+                        ? string.Empty
+                        : $"{auditEvent.RemoteAddress}:{auditEvent.RemotePort}");
+                stats.Parameters.AddWithValue("@fid", (long)auditEvent.FilterId);
+                stats.ExecuteNonQuery();
+            }
         }
+    }
+
+    internal IReadOnlyList<Contracts.RuleHitStatDto> ReadRuleHitStats()
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText =
+                "SELECT rule_name, action, hit_count, first_hit_utc, last_hit_utc, last_program, last_remote " +
+                "FROM rule_hit_stats ORDER BY hit_count DESC, last_hit_utc DESC;";
+            var list = new List<Contracts.RuleHitStatDto>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new Contracts.RuleHitStatDto
+                {
+                    RuleName = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+                    Action = reader.IsDBNull(1) ? "block" : reader.GetString(1),
+                    HitCount = reader.IsDBNull(2) ? 0 : reader.GetInt32(2),
+                    FirstHitUtc = TryParseUtc(reader.IsDBNull(3) ? null : reader.GetString(3)),
+                    LastHitUtc = TryParseUtc(reader.IsDBNull(4) ? null : reader.GetString(4)),
+                    LastProgram = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                    LastRemote = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                });
+            }
+            return list;
+        }
+    }
+
+    internal IReadOnlyList<Contracts.RecentBlockDto> ReadRecentBlocks(int max)
+    {
+        if (max <= 0) max = 200;
+        if (max > 2000) max = 2000;
+
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText =
+                "SELECT payload FROM audit_events WHERE kind = 1 ORDER BY id DESC LIMIT @max;";
+            command.Parameters.AddWithValue("@max", max);
+            var list = new List<Contracts.RecentBlockDto>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var evt = AuditEvent.TryParse(reader.GetString(0));
+                if (evt is null) continue;
+                list.Add(new Contracts.RecentBlockDto
+                {
+                    TimeUtc = evt.TimeUtc,
+                    ProcessPath = evt.ProcessPath,
+                    RemoteAddress = evt.RemoteAddress,
+                    RemotePort = evt.RemotePort,
+                    Protocol = evt.Protocol,
+                    RuleName = evt.RuleName,
+                });
+            }
+            return list;
+        }
+    }
+
+    internal void RemoveRuleHitStat(string ruleName)
+    {
+        if (string.IsNullOrWhiteSpace(ruleName)) return;
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText = "DELETE FROM rule_hit_stats WHERE rule_name = @name;";
+            command.Parameters.AddWithValue("@name", ruleName);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    internal IReadOnlyList<PolicyRecord> ReadPolicies()
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText =
+                "SELECT id, name, description, created_utc, updated_utc FROM policies ORDER BY name;";
+            var result = new List<PolicyRecord>();
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    result.Add(new PolicyRecord
+                    {
+                        Id = reader.GetString(0),
+                        Name = reader.GetString(1),
+                        Description = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                        CreatedUtc = TryParseUtc(reader.GetString(3)) ?? DateTime.UtcNow,
+                        UpdatedUtc = TryParseUtc(reader.GetString(4)) ?? DateTime.UtcNow,
+                    });
+                }
+            }
+
+            foreach (var policy in result)
+            {
+                using var rules = CreateCommandLocked();
+                rules.CommandText = "SELECT rule_name FROM policy_rules WHERE policy_id = @id ORDER BY rule_name;";
+                rules.Parameters.AddWithValue("@id", policy.Id);
+                using var reader = rules.ExecuteReader();
+                while (reader.Read())
+                {
+                    policy.RuleNames.Add(reader.GetString(0));
+                }
+            }
+
+            return result;
+        }
+    }
+
+    internal void SavePolicy(PolicyRecord policy)
+    {
+        lock (_gate)
+        {
+            using var tx = _connection!.BeginTransaction();
+            using (var command = CreateCommandLocked())
+            {
+                command.Transaction = tx;
+                command.CommandText =
+                    "INSERT INTO policies(id, name, description, created_utc, updated_utc) " +
+                    "VALUES (@id, @name, @desc, @created, @updated) " +
+                    "ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, " +
+                    "updated_utc = excluded.updated_utc;";
+                command.Parameters.AddWithValue("@id", policy.Id);
+                command.Parameters.AddWithValue("@name", policy.Name);
+                command.Parameters.AddWithValue("@desc", policy.Description ?? string.Empty);
+                command.Parameters.AddWithValue("@created", policy.CreatedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                command.Parameters.AddWithValue("@updated", policy.UpdatedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                command.ExecuteNonQuery();
+            }
+
+            using (var clear = CreateCommandLocked())
+            {
+                clear.Transaction = tx;
+                clear.CommandText = "DELETE FROM policy_rules WHERE policy_id = @id;";
+                clear.Parameters.AddWithValue("@id", policy.Id);
+                clear.ExecuteNonQuery();
+            }
+
+            foreach (var ruleName in policy.RuleNames.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                using var add = CreateCommandLocked();
+                add.Transaction = tx;
+                add.CommandText = "INSERT OR IGNORE INTO policy_rules(policy_id, rule_name) VALUES (@id, @rule);";
+                add.Parameters.AddWithValue("@id", policy.Id);
+                add.Parameters.AddWithValue("@rule", ruleName);
+                add.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+    }
+
+    internal void DeletePolicy(string policyId)
+    {
+        lock (_gate)
+        {
+            using var tx = _connection!.BeginTransaction();
+            using (var command = CreateCommandLocked())
+            {
+                command.Transaction = tx;
+                command.CommandText = "DELETE FROM policy_rules WHERE policy_id = @id;";
+                command.Parameters.AddWithValue("@id", policyId);
+                command.ExecuteNonQuery();
+            }
+            using (var command = CreateCommandLocked())
+            {
+                command.Transaction = tx;
+                command.CommandText = "DELETE FROM policies WHERE id = @id;";
+                command.Parameters.AddWithValue("@id", policyId);
+                command.ExecuteNonQuery();
+            }
+            using (var command = CreateCommandLocked())
+            {
+                command.Transaction = tx;
+                command.CommandText = "UPDATE policy_state SET active_policy_id = NULL, base_rules_json = NULL WHERE active_policy_id = @id;";
+                command.Parameters.AddWithValue("@id", policyId);
+                command.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    internal string? GetActivePolicyId()
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText = "SELECT active_policy_id FROM policy_state WHERE id = 1;";
+            var value = command.ExecuteScalar();
+            return value is null || value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal string? GetPolicyBaseRulesJson()
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText = "SELECT base_rules_json FROM policy_state WHERE id = 1;";
+            var value = command.ExecuteScalar();
+            return value is null || value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal void SetActivePolicyState(string? activePolicyId, string? baseRulesJson)
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText =
+                "INSERT INTO policy_state(id, active_policy_id, base_rules_json) VALUES (1, @active, @base) " +
+                "ON CONFLICT(id) DO UPDATE SET active_policy_id = excluded.active_policy_id, " +
+                "base_rules_json = excluded.base_rules_json;";
+            command.Parameters.AddWithValue("@active", (object?)activePolicyId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@base", (object?)baseRulesJson ?? DBNull.Value);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static DateTime? TryParseUtc(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return DateTime.TryParse(
+            text,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind,
+            out var parsed)
+            ? parsed.ToUniversalTime()
+            : null;
     }
 
     /// <summary>按时间正序返回最近 <paramref name="maxCount"/> 条；0 或 int.MaxValue 表示全部。</summary>
@@ -1300,6 +1559,7 @@ internal sealed class HistoryDatabase : IDisposable
             "  saved_utc TEXT NOT NULL);");
 
         ExecuteSchemaLocked(IncidentSchemaSql);
+        ExecuteSchemaLocked(PolicyAndStatsSchemaSql);
 
         if (version < CurrentSchemaVersion)
         {
@@ -1376,6 +1636,32 @@ internal sealed class HistoryDatabase : IDisposable
         "  uncertain INTEGER NOT NULL," +
         "  edge_time_utc TEXT NOT NULL);" +
         "CREATE INDEX IF NOT EXISTS ix_incident_edges_incident ON incident_edges(incident_id);";
+
+    private const string PolicyAndStatsSchemaSql =
+        "CREATE TABLE IF NOT EXISTS rule_hit_stats(" +
+        "  rule_name TEXT PRIMARY KEY," +
+        "  action TEXT NOT NULL DEFAULT 'block'," +
+        "  hit_count INTEGER NOT NULL DEFAULT 0," +
+        "  first_hit_utc TEXT," +
+        "  last_hit_utc TEXT," +
+        "  last_program TEXT NOT NULL DEFAULT ''," +
+        "  last_remote TEXT NOT NULL DEFAULT ''," +
+        "  last_filter_id INTEGER NOT NULL DEFAULT 0," +
+        "  updated_utc TEXT);" +
+        "CREATE TABLE IF NOT EXISTS policies(" +
+        "  id TEXT PRIMARY KEY," +
+        "  name TEXT NOT NULL UNIQUE," +
+        "  description TEXT NOT NULL DEFAULT ''," +
+        "  created_utc TEXT NOT NULL," +
+        "  updated_utc TEXT NOT NULL);" +
+        "CREATE TABLE IF NOT EXISTS policy_rules(" +
+        "  policy_id TEXT NOT NULL," +
+        "  rule_name TEXT NOT NULL," +
+        "  PRIMARY KEY(policy_id, rule_name));" +
+        "CREATE TABLE IF NOT EXISTS policy_state(" +
+        "  id INTEGER PRIMARY KEY CHECK(id=1)," +
+        "  active_policy_id TEXT," +
+        "  base_rules_json TEXT);";
 
     /// <summary>让普通用户也能只读打开数据库（界面离线查看）。</summary>
     private void TryGrantReadAccess()

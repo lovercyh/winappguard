@@ -402,6 +402,7 @@ public partial class MainForm : Form
         InitializeHealthPage();
         InitializeProgramProfilePage();
         InitializePageHelpButton();
+        InitializeInsightsUi();
 
         // 5.9：所有可见页共用一个刷新调度器；后台通知定时器仍独立。
         RegisterPageRefresh();
@@ -1098,6 +1099,8 @@ public partial class MainForm : Form
         AddRuleColumn("程序路径", nameof(FirewallRuleItem.ApplicationPath), 280, fill: true);
         AddRuleColumn("自动解除", nameof(FirewallRuleItem.ExpiryText), 120);
         AddRuleColumn("启用", nameof(FirewallRuleItem.EnabledText), 70);
+        AddRuleColumn("命中", nameof(FirewallRuleItem.HitCount), 56);
+        AddRuleColumn("最近命中", nameof(FirewallRuleItem.LastHitText), 130);
         AddRuleColumn("规则名", nameof(FirewallRuleItem.Name), 200);
 
         _rulesSource.DataSource = _rulesView;
@@ -1302,7 +1305,8 @@ public partial class MainForm : Form
                 // 别的软件/系统的放行规则离线时不知道，保持为空（并明确是"上次已知状态"）。
                 _whitelistedPaths.Clear();
                 _whitelistedPaths.UnionWith(_appGuardRules
-                    .Where(rule => rule.Action == FirewallAction.Allow
+                    .Where(rule => rule.Enabled
+                                   && rule.Action == FirewallAction.Allow
                                    && !string.IsNullOrEmpty(rule.ApplicationPath))
                     .Select(rule => rule.ApplicationPath));
             }
@@ -1310,6 +1314,7 @@ public partial class MainForm : Form
             {
                 _serviceAvailable = true;
                 _appGuardRules = response.Rules.Select(ToRuleItem).ToList();
+                ApplyRuleHitStats(_appGuardRules);
 
                 // 旧分组 / 审计设置 / 1.x 严格模式兜底都改由安装器在安装/修复时处理：
                 // 界面可能以普通权限运行，不应在刷新时触发提权。
@@ -1319,7 +1324,7 @@ public partial class MainForm : Form
 
             foreach (var rule in _appGuardRules)
             {
-                if (rule.Action == FirewallAction.Block && !string.IsNullOrEmpty(rule.ApplicationPath))
+                if (rule.Enabled && rule.Action == FirewallAction.Block && !string.IsNullOrEmpty(rule.ApplicationPath))
                 {
                     _blockedPaths.Add(rule.ApplicationPath);
                 }

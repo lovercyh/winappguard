@@ -23,12 +23,12 @@ public sealed class PayloadCatalogTests
     }
 
     [Fact]
-    public void CatalogHasTwentyThreeRequestAndNineResponseTypes()
+    public void CatalogHasTwentySevenRequestAndNineResponseTypes()
     {
-        Assert.Equal(23, PayloadCatalog.RequestTypes.Count);
+        Assert.Equal(27, PayloadCatalog.RequestTypes.Count);
         Assert.Equal(9, PayloadCatalog.ResponseTypes.Count);
         Assert.Equal(
-            23,
+            27,
             PayloadCatalog.RequestTypes.Distinct().Count());
         Assert.Equal(
             9,

@@ -312,6 +312,17 @@ public static class ServiceProtocol
 
         /// <summary>清空全部审计记录（服务先停采集，删完再恢复）。</summary>
         public const string AuditClear = "write.audit.clear";
+
+        // ---- 6.7.0 诊断 / 命中统计 / 最近拦截 / 策略 ----
+
+        public const string QueryDiagnose = "query.diagnose";
+        public const string QueryRuleStats = "query.rule-stats";
+        public const string QueryRecentBlocks = "query.recent-blocks";
+        public const string QueryPolicies = "query.policies";
+        public const string PolicySave = "write.policies.save";
+        public const string PolicyDelete = "write.policies.delete";
+        public const string PolicyActivate = "write.policies.activate";
+        public const string PolicyDeactivate = "write.policies.deactivate";
     }
 
     /// <summary>

@@ -458,7 +458,7 @@ public sealed class HistoryDatabaseTests
             check.Open();
             using var version = check.CreateCommand();
             version.CommandText = "PRAGMA user_version;";
-            Assert.Equal(2, Convert.ToInt32(version.ExecuteScalar()));
+            Assert.Equal(3, Convert.ToInt32(version.ExecuteScalar()));
         }
         finally
         {

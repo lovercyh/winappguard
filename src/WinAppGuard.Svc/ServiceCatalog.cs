@@ -92,6 +92,14 @@ internal static class ServiceCatalog
                      ServiceProtocol.Commands.StrictLockdown,
                      ServiceProtocol.Commands.AuditConfigure,
                      ServiceProtocol.Commands.AuditClear,
+                     ServiceProtocol.Commands.QueryDiagnose,
+                     ServiceProtocol.Commands.QueryRuleStats,
+                     ServiceProtocol.Commands.QueryRecentBlocks,
+                     ServiceProtocol.Commands.QueryPolicies,
+                     ServiceProtocol.Commands.PolicySave,
+                     ServiceProtocol.Commands.PolicyDelete,
+                     ServiceProtocol.Commands.PolicyActivate,
+                     ServiceProtocol.Commands.PolicyDeactivate,
                  })
         {
             Route(

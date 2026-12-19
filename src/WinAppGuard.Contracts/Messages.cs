@@ -195,6 +195,30 @@ public sealed class ServiceRequest
 
     /// <summary>6.6.0：事件链 Story 开关；null = 不修改。</summary>
     public IncidentSettingsDto? IncidentSettings { get; set; }
+
+    // ---- 6.7.0 诊断 / 命中统计 / 最近拦截 / 策略 ----
+
+    public string? DiagnoseProgramPath { get; set; }
+
+    public int DiagnoseProcessId { get; set; }
+
+    public string? DiagnoseRemoteAddress { get; set; }
+
+    public int DiagnoseRemotePort { get; set; }
+
+    public int QueryLimit { get; set; }
+
+    public string? RecentBlocksProgramPath { get; set; }
+
+    public string? PolicyId { get; set; }
+
+    public string? PolicyName { get; set; }
+
+    public string? PolicyDescription { get; set; }
+
+    public List<string>? PolicyRuleNames { get; set; }
+
+    public bool PolicyConfirm { get; set; }
 }
 
 /// <summary>

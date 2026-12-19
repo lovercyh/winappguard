@@ -447,6 +447,20 @@ public sealed class QueryView : ResponsePayload
     public WinAppGuard.Contracts.IncidentStatusDto? IncidentStatus { get; set; }
 
     public WinAppGuard.Contracts.IncidentSettingsDto? IncidentSettings { get; set; }
+
+    // ---- 6.7.0 诊断 / 命中统计 / 最近拦截 / 策略 ----
+
+    public WinAppGuard.Contracts.DiagnosisReportDto? Diagnosis { get; set; }
+
+    public List<WinAppGuard.Contracts.RuleHitStatDto>? RuleHitStats { get; set; }
+
+    public List<WinAppGuard.Contracts.RecentBlockDto>? RecentBlocks { get; set; }
+
+    public List<WinAppGuard.Contracts.PolicyDto>? Policies { get; set; }
+
+    public string? ActivePolicyId { get; set; }
+
+    public WinAppGuard.Contracts.PolicyActivationPreviewDto? PolicyPreview { get; set; }
 }
 
 /// <summary>查询结果的附加元数据。</summary>

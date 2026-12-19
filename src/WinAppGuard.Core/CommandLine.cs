@@ -89,6 +89,13 @@ public enum CommandKind
 
     /// <summary>5.3：显示日志目录。</summary>
     LogPath,
+    Diagnose,
+    RuleStats,
+    RecentBlocks,
+    PolicyList,
+    PolicyShow,
+    PolicyActivate,
+    PolicyDeactivate,
 }
 
 /// <summary>解析后的命令行选项。</summary>
@@ -144,6 +151,9 @@ public sealed record CommandLineOptions(
 
     /// <summary>5.3：只显示未读告警。</summary>
     public bool UnreadOnly { get; init; }
+
+    /// <summary>6.7.0：--diagnose 按 PID 诊断。</summary>
+    public int? Pid { get; init; }
 }
 
 /// <summary>
@@ -188,6 +198,14 @@ public static class CommandLine
     public const string ConnectionsSwitch = "--connections";
     public const string DnsSwitch = "--dns";
     public const string LogPathSwitch = "--log-path";
+    public const string DiagnoseSwitch = "--diagnose";
+    public const string RuleStatsSwitch = "--rule-stats";
+    public const string RecentBlocksSwitch = "--recent-blocks";
+    public const string PolicyListSwitch = "--policy-list";
+    public const string PolicyShowSwitch = "--policy-show";
+    public const string PolicyActivateSwitch = "--policy-activate";
+    public const string PolicyDeactivateSwitch = "--policy-deactivate";
+    public const string PidSwitch = "--pid";
 
     public const string JsonSwitch = "--json";
     public const string FormatSwitch = "--format";
@@ -395,7 +413,8 @@ public static class CommandLine
                 || Is(token, ActionSwitch)
                 || Is(token, ScopeSwitch)
                 || Is(token, NameSwitch)
-                || Is(token, LimitSwitch))
+                || Is(token, LimitSwitch)
+                || Is(token, PidSwitch))
             {
                 if (i + 1 >= tokens.Count)
                 {
@@ -434,6 +453,17 @@ public static class CommandLine
                 minutes = parsedMinutes;
             }
 
+            int? pid = null;
+
+            if (values.TryGetValue(PidSwitch, out var pidText))
+            {
+                if (!int.TryParse(pidText, out var parsedPid) || parsedPid <= 0)
+                {
+                    return InvalidArg(isAutostart, english, language, $"{PidSwitch} 必须是正整数。", $"{PidSwitch} must be a positive integer.");
+                }
+                pid = parsedPid;
+            }
+
             var limit = 50;
 
             if (values.TryGetValue(LimitSwitch, out var limitText))
@@ -469,6 +499,7 @@ public static class CommandLine
                     : null,
                 Limit = limit,
                 LimitSpecified = values.ContainsKey(LimitSwitch),
+                Pid = pid,
             };
         }
 
@@ -735,6 +766,61 @@ public static class CommandLine
                     : InvalidArg(isAutostart, english, language,
                         $"{LogPathSwitch} 不接受其它参数。",
                         $"{LogPathSwitch} takes no other arguments.");
+
+            case DiagnoseSwitch:
+                return (OnePositional() || values.ContainsKey(PidSwitch))
+                       && flags.Count == 0
+                       && OnlyValues(PidSwitch)
+                    ? Make(CommandKind.Diagnose)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{DiagnoseSwitch} <program path> [--pid N] [--json]",
+                        $"{DiagnoseSwitch} <program path> [--pid N] [--json]");
+
+            case RuleStatsSwitch:
+                return NoPositionals()
+                       && flags.Count == 0
+                       && OnlyValues(LimitSwitch)
+                    ? Make(CommandKind.RuleStats)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{RuleStatsSwitch} [--limit N] [--json]",
+                        $"{RuleStatsSwitch} [--limit N] [--json]");
+
+            case RecentBlocksSwitch:
+                return NoPositionals()
+                       && flags.Count == 0
+                       && OnlyValues(LimitSwitch)
+                    ? Make(CommandKind.RecentBlocks)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{RecentBlocksSwitch} [--limit N] [--json]",
+                        $"{RecentBlocksSwitch} [--limit N] [--json]");
+
+            case PolicyListSwitch:
+                return NoPositionals() && flags.Count == 0 && values.Count == 0
+                    ? Make(CommandKind.PolicyList)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{PolicyListSwitch} [--json]",
+                        $"{PolicyListSwitch} [--json]");
+
+            case PolicyShowSwitch:
+                return OnePositional() && flags.Count == 0 && values.Count == 0
+                    ? Make(CommandKind.PolicyShow)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{PolicyShowSwitch} <policy name or id> [--json]",
+                        $"{PolicyShowSwitch} <policy name or id> [--json]");
+
+            case PolicyActivateSwitch:
+                return OnePositional() && OnlyFlags(YesSwitch) && values.Count == 0
+                    ? Make(CommandKind.PolicyActivate)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{PolicyActivateSwitch} <policy name or id> [--yes] [--json]",
+                        $"{PolicyActivateSwitch} <policy name or id> [--yes] [--json]");
+
+            case PolicyDeactivateSwitch:
+                return NoPositionals() && OnlyFlags(YesSwitch) && values.Count == 0
+                    ? Make(CommandKind.PolicyDeactivate)
+                    : InvalidArg(isAutostart, english, language,
+                        $"{PolicyDeactivateSwitch} [--yes] [--json]",
+                        $"{PolicyDeactivateSwitch} [--yes] [--json]");
 
             default:
                 return InvalidArg(

@@ -55,6 +55,10 @@ internal sealed record AuditEvent
     [JsonPropertyName("fid")]
     public ulong FilterId { get; init; }
 
+    /// <summary>6.7.0：命中的规则名（拦截事件写入时的快照；旧记录可能为空）。</summary>
+    [JsonPropertyName("rn")]
+    public string RuleName { get; init; } = string.Empty;
+
     /// <summary>
     /// 域名（**推测**）。为空表示没有可用的解析记录；
     /// 多个候选用 <c> / </c> 连接，并在界面上标注"不唯一"。

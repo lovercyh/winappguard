@@ -24,8 +24,24 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.QueryNameResolution
             or ServiceProtocol.Commands.QueryTraffic
             or ServiceProtocol.Commands.QueryIncidents
+            or ServiceProtocol.Commands.QueryPolicies
             or ServiceProtocol.Commands.PurgeExpiredRules
             => typeof(EmptyPayload),
+
+        ServiceProtocol.Commands.QueryDiagnose
+            => typeof(DiagnoseRequest),
+
+        ServiceProtocol.Commands.QueryRuleStats
+            => typeof(RuleStatsQuery),
+
+        ServiceProtocol.Commands.QueryRecentBlocks
+            => typeof(RecentBlocksQuery),
+
+        ServiceProtocol.Commands.PolicySave
+            or ServiceProtocol.Commands.PolicyDelete
+            or ServiceProtocol.Commands.PolicyActivate
+            or ServiceProtocol.Commands.PolicyDeactivate
+            => typeof(PolicyCommand),
 
         ServiceProtocol.Commands.ListRules
             => typeof(RulesQuery),
@@ -175,6 +191,10 @@ public static class PayloadCatalog
             or ServiceProtocol.Commands.NetworkDetectionReleaseAll
             or ServiceProtocol.Commands.IncidentVerdict
             or ServiceProtocol.Commands.IncidentConfigure
+            or ServiceProtocol.Commands.PolicySave
+            or ServiceProtocol.Commands.PolicyDelete
+            or ServiceProtocol.Commands.PolicyActivate
+            or ServiceProtocol.Commands.PolicyDeactivate
             or ServiceProtocol.Commands.AlertNetworkAck
             or ServiceProtocol.Commands.AlertNetworkAckAll
             or ServiceProtocol.Commands.AlertNetworkClear
@@ -216,6 +236,8 @@ public static class PayloadCatalog
         typeof(NetworkSettings), typeof(GuardDecision), typeof(AntiScanCommand),
         typeof(LanCommand), typeof(DnsTrust), typeof(Ipv6Trust), typeof(NameBlock),
         typeof(ClearOnly), typeof(Rebaseline), typeof(IncidentCommand),
+        typeof(DiagnoseRequest), typeof(RuleStatsQuery), typeof(RecentBlocksQuery),
+        typeof(PolicyCommand),
     };
 
     public static IReadOnlyList<Type> ResponseTypes { get; } = new[]

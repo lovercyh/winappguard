@@ -3,7 +3,9 @@ using System.Text.Json;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
+using WinAppGuard.Core.Storage;
 using WinAppGuard.Core.Wfp;
+using WinAppGuard.Localization;
 using WinAppGuard.Models;
 
 namespace WinAppGuard.Service;
@@ -97,6 +99,11 @@ internal sealed class RuleHandlers
     {
         try
         {
+            if (IsRuleMutationBlockedByPolicy(request.Command))
+            {
+                return Fail(request, "当前已启用网络策略，请先停用策略后再修改规则。");
+            }
+
             return request.Command switch
             {
                 ServiceProtocol.Commands.ListRules => List(request),
@@ -124,6 +131,15 @@ internal sealed class RuleHandlers
 
                 ServiceProtocol.Commands.AuditConfigure => AuditConfigure(request),
                 ServiceProtocol.Commands.AuditClear => AuditClear(request),
+
+                ServiceProtocol.Commands.QueryDiagnose => Diagnose(request),
+                ServiceProtocol.Commands.QueryRuleStats => RuleStats(request),
+                ServiceProtocol.Commands.QueryRecentBlocks => RecentBlocks(request),
+                ServiceProtocol.Commands.QueryPolicies => Policies(request),
+                ServiceProtocol.Commands.PolicySave => PolicySave(request),
+                ServiceProtocol.Commands.PolicyDelete => PolicyDelete(request),
+                ServiceProtocol.Commands.PolicyActivate => PolicyActivate(request),
+                ServiceProtocol.Commands.PolicyDeactivate => PolicyDeactivate(request),
 
                 _ => Fail(request, $"不支持的命令：{request.Command}"),
             };
@@ -710,9 +726,645 @@ internal sealed class RuleHandlers
             return false;
         }
     }
+    // ==================================================================
+    // 6.7.0：诊断 / 命中统计 / 最近拦截 / 用户自定义策略
+    // ==================================================================
+
+    private static readonly JsonSerializerOptions PolicyJsonOptions = new()
+    {
+        WriteIndented = false,
+    };
+
+    private static bool IsRuleMutationBlockedByPolicy(string command)
+    {
+        if (string.IsNullOrEmpty(HistoryDatabase.Shared.GetActivePolicyId()))
+        {
+            return false;
+        }
+
+        if (command.StartsWith("write.policies.", StringComparison.OrdinalIgnoreCase)
+            || command.StartsWith("query.", StringComparison.OrdinalIgnoreCase)
+            || command.StartsWith("alert.", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return command is ServiceProtocol.Commands.AddProgramRule
+            or ServiceProtocol.Commands.AddIpRule
+            or ServiceProtocol.Commands.DeleteRule
+            or ServiceProtocol.Commands.DeleteRulesForProgram
+            or ServiceProtocol.Commands.DeleteRulesForGroup
+            or ServiceProtocol.Commands.ClearBlocklist
+            or ServiceProtocol.Commands.ClearWhitelist
+            or ServiceProtocol.Commands.ClearAllRules
+            or ServiceProtocol.Commands.SetGroup
+            or ServiceProtocol.Commands.ImportRules
+            or ServiceProtocol.Commands.ImportGroups
+            or ServiceProtocol.Commands.PurgeExpiredRules;
+    }
+
+    private QueryView RuleStats(ServiceRequest request)
+    {
+        return new QueryView
+        {
+            Ok = true,
+            RuleHitStats = HistoryDatabase.Shared.ReadRuleHitStats().ToList(),
+            Meta = new QueryMeta
+            {
+                Revision = _cache.Revision,
+                RevisionEpoch = _cache.Epoch,
+            },
+        };
+    }
+
+    private QueryView RecentBlocks(ServiceRequest request)
+    {
+        var limit = request.QueryLimit > 0 ? request.QueryLimit : 200;
+        var blocks = HistoryDatabase.Shared.ReadRecentBlocks(limit);
+        if (!string.IsNullOrWhiteSpace(request.RecentBlocksProgramPath))
+        {
+            blocks = blocks
+                .Where(item => string.Equals(
+                    item.ProcessPath, request.RecentBlocksProgramPath, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        return new QueryView
+        {
+            Ok = true,
+            RecentBlocks = blocks.ToList(),
+            Meta = new QueryMeta
+            {
+                Revision = _cache.Revision,
+                RevisionEpoch = _cache.Epoch,
+            },
+        };
+    }
+
+    private QueryView Policies(ServiceRequest request)
+    {
+        var policies = HistoryDatabase.Shared.ReadPolicies();
+        return new QueryView
+        {
+            Ok = true,
+            Policies = policies.Select(ToPolicyDto).ToList(),
+            ActivePolicyId = HistoryDatabase.Shared.GetActivePolicyId(),
+        };
+    }
+
+    private static PolicyDto ToPolicyDto(PolicyRecord record)
+        => new()
+        {
+            Id = record.Id,
+            Name = record.Name,
+            Description = record.Description,
+            RuleNames = record.RuleNames.ToList(),
+            CreatedUtc = record.CreatedUtc,
+            UpdatedUtc = record.UpdatedUtc,
+        };
+
+    private List<PolicyRuleSnapshot>? LoadBaseRuleSnapshot()
+    {
+        var json = HistoryDatabase.Shared.GetPolicyBaseRulesJson();
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<PolicyRuleSnapshot>>(json, PolicyJsonOptions);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-POLICY-001", "Failed to parse the policy base rule snapshot.", ex);
+            return null;
+        }
+    }
+
+    private List<PolicyRuleSnapshot> CaptureRuleSnapshot()
+    {
+        return BuildRuleDtos().Select(dto => new PolicyRuleSnapshot
+        {
+            Name = dto.Name,
+            Kind = dto.Kind,
+            Value = dto.Value,
+            Action = dto.Action,
+            Expiry = dto.Expiry,
+            Scope = dto.Scope,
+            Group = dto.Group,
+        }).ToList();
+    }
+
+    private HashSet<string> LibraryRuleNames()
+    {
+        if (!string.IsNullOrEmpty(HistoryDatabase.Shared.GetActivePolicyId()))
+        {
+            var baseRules = LoadBaseRuleSnapshot();
+            if (baseRules is not null)
+            {
+                return baseRules.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        return BuildRuleDtos().Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private (int Created, int Failed) ApplyPolicySnapshot(IReadOnlyList<PolicyRuleSnapshot> entries)
+    {
+        RuleEngine.DeleteAllRules();
+        using var engine = RuleEngine.OpenBatchEngine();
+        var created = 0;
+        var failed = 0;
+
+        foreach (var entry in entries)
+        {
+            try
+            {
+                string ruleName;
+
+                if (string.Equals(entry.Kind, "ip", StringComparison.OrdinalIgnoreCase))
+                {
+                    ruleName = RuleEngine.CreateIpBlockRule(engine, entry.Value);
+                }
+                else
+                {
+                    var expiry = RuleExpiry.Parse(entry.Expiry);
+                    RuleScope.TryParse(entry.Scope, out var scope);
+                    ruleName = string.Equals(entry.Action, "allow", StringComparison.OrdinalIgnoreCase)
+                        ? RuleEngine.CreateAllowRule(engine, entry.Value, expiry, scope)
+                        : RuleEngine.CreateBlockRule(engine, entry.Value, expiry, scope);
+                }
+
+                if (!string.IsNullOrWhiteSpace(entry.Group))
+                {
+                    _groups.SetGroup(ruleName, entry.Group);
+                }
+
+                created++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                ServiceLog.Warning("WAG-POLICY-002", $"Failed to restore rule in policy: {entry.Name}.", ex);
+            }
+        }
+
+        _groups.Save();
+        _cache.Invalidate();
+        return (created, failed);
+    }
+
+    private QueryView PolicySave(ServiceRequest request)
+    {
+        var name = request.PolicyName?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+        {
+            return FailQuery(request, "策略名称不能为空。");
+        }
+
+        var existing = HistoryDatabase.Shared.ReadPolicies();
+        var id = string.IsNullOrWhiteSpace(request.PolicyId) ? Guid.NewGuid().ToString("N") : request.PolicyId!;
+        var current = existing.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+
+        if (existing.Any(p => !string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)
+                              && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return FailQuery(request, "已存在同名策略。");
+        }
+
+        var requestedRules = (request.PolicyRuleNames ?? new List<string>())
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var library = LibraryRuleNames();
+        var missing = requestedRules.Where(r => !library.Contains(r)).ToList();
+        if (missing.Count > 0)
+        {
+            return FailQuery(request, "策略引用了不存在的规则：" + string.Join("、", missing.Take(5)));
+        }
+
+        var now = DateTime.UtcNow;
+        var record = new PolicyRecord
+        {
+            Id = id,
+            Name = name,
+            Description = request.PolicyDescription?.Trim() ?? string.Empty,
+            CreatedUtc = current?.CreatedUtc ?? now,
+            UpdatedUtc = now,
+            RuleNames = requestedRules,
+        };
+        HistoryDatabase.Shared.SavePolicy(record);
+        ServiceLog.Operation("WAG-POLICY-010", $"Policy saved: {name} ({requestedRules.Count} rules).");
+        return Policies(request);
+    }
+
+    private QueryView PolicyDelete(ServiceRequest request)
+    {
+        var id = request.PolicyId?.Trim();
+        if (string.IsNullOrEmpty(id))
+        {
+            return FailQuery(request, "缺少策略 ID。");
+        }
+
+        var active = HistoryDatabase.Shared.GetActivePolicyId();
+        if (string.Equals(active, id, StringComparison.OrdinalIgnoreCase))
+        {
+            return FailQuery(request, "正在使用的策略不能删除，请先停用或切换到其它策略。");
+        }
+
+        HistoryDatabase.Shared.DeletePolicy(id);
+        ServiceLog.Operation("WAG-POLICY-011", $"Policy deleted: {id}.");
+        return Policies(request);
+    }
+
+    private QueryView PolicyActivate(ServiceRequest request)
+    {
+        var policies = HistoryDatabase.Shared.ReadPolicies();
+        var wanted = request.PolicyId?.Trim();
+        var wantedName = request.PolicyName?.Trim();
+        var policy = policies.FirstOrDefault(p =>
+            (!string.IsNullOrEmpty(wanted) && string.Equals(p.Id, wanted, StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrEmpty(wantedName) && string.Equals(p.Name, wantedName, StringComparison.OrdinalIgnoreCase)));
+
+        if (policy is null)
+        {
+            return FailQuery(request, "找不到指定策略。");
+        }
+
+        var strictActive = StrictModeHost.IsEnabled;
+        var baseRules = LoadBaseRuleSnapshot() ?? CaptureRuleSnapshot();
+        var libraryNames = baseRules.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var activeNames = policy.RuleNames.Where(libraryNames.Contains).ToList();
+        var missing = policy.RuleNames.Where(n => !libraryNames.Contains(n)).ToList();
+        var preview = new PolicyActivationPreviewDto
+        {
+            PolicyId = policy.Id,
+            PolicyName = policy.Name,
+            ActiveRuleNames = activeNames.ToList(),
+            InactiveRuleNames = libraryNames.Where(n => !activeNames.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList(),
+            MissingRuleNames = missing.ToList(),
+            StrictModeActive = strictActive,
+            BlockedReason = strictActive ? "严格模式开启时不能切换网络策略，请先关闭严格模式。" : null,
+        };
+
+        if (!request.PolicyConfirm)
+        {
+            return new QueryView
+            {
+                Ok = true,
+                PolicyPreview = preview,
+                Policies = policies.Select(ToPolicyDto).ToList(),
+                ActivePolicyId = HistoryDatabase.Shared.GetActivePolicyId(),
+            };
+        }
+
+        if (strictActive)
+        {
+            return FailQuery(request, preview.BlockedReason!);
+        }
+
+        var previousActive = HistoryDatabase.Shared.GetActivePolicyId();
+        var previousPolicy = policies.FirstOrDefault(p =>
+            string.Equals(p.Id, previousActive, StringComparison.OrdinalIgnoreCase));
+        var selectedSnapshots = baseRules
+            .Where(r => activeNames.Contains(r.Name, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        try
+        {
+            var (created, failed) = ApplyPolicySnapshot(selectedSnapshots);
+            if (failed > 0)
+            {
+                ApplyPolicySnapshot(baseRules);
+                HistoryDatabase.Shared.SetActivePolicyState(previousActive, SerializePolicySnapshot(baseRules));
+                return FailQuery(request, $"策略应用失败：{failed} 条规则未能创建，已恢复原规则。");
+            }
+
+            var baseJson = SerializePolicySnapshot(baseRules);
+            HistoryDatabase.Shared.SetActivePolicyState(policy.Id, baseJson);
+            SaveSnapshotNow();
+            ServiceLog.Operation("WAG-POLICY-012", $"Policy activated: {policy.Name} ({created} rules).");
+            return new QueryView
+            {
+                Ok = true,
+                PolicyPreview = preview,
+                Policies = policies.Select(ToPolicyDto).ToList(),
+                ActivePolicyId = policy.Id,
+            };
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-POLICY-003", "Policy activation failed; attempting rollback.", ex);
+            try
+            {
+                ApplyPolicySnapshot(baseRules);
+                HistoryDatabase.Shared.SetActivePolicyState(previousActive, SerializePolicySnapshot(baseRules));
+            }
+            catch (Exception rollbackEx)
+            {
+                ServiceLog.Warning("WAG-POLICY-004", "Policy rollback failed.", rollbackEx);
+            }
+            return FailQuery(request, "策略应用失败：" + ex.Message);
+        }
+    }
+
+    private QueryView PolicyDeactivate(ServiceRequest request)
+    {
+        var active = HistoryDatabase.Shared.GetActivePolicyId();
+        if (string.IsNullOrEmpty(active))
+        {
+            return Policies(request);
+        }
+
+        var baseRules = LoadBaseRuleSnapshot();
+        if (baseRules is not null)
+        {
+            var (created, failed) = ApplyPolicySnapshot(baseRules);
+            if (failed > 0)
+            {
+                return FailQuery(request, $"停用策略时恢复规则失败：{failed} 条未恢复。");
+            }
+        }
+
+        HistoryDatabase.Shared.SetActivePolicyState(null, null);
+        SaveSnapshotNow();
+        ServiceLog.Operation("WAG-POLICY-013", "Policy deactivated; all rules restored.");
+        return Policies(request);
+    }
+
+    private static string SerializePolicySnapshot(List<PolicyRuleSnapshot> rules)
+        => JsonSerializer.Serialize(rules, PolicyJsonOptions);
+
+    private static QueryView FailQuery(ServiceRequest request, string error)
+        => new() { Ok = false, Error = error };
+
+    private QueryView Diagnose(ServiceRequest request)
+    {
+        var path = request.DiagnoseProgramPath?.Trim() ?? string.Empty;
+        if (path.Length == 0 && request.DiagnoseProcessId > 0)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(request.DiagnoseProcessId);
+                path = process.MainModule?.FileName ?? string.Empty;
+            }
+            catch (Exception)
+            {
+                // 进程已退出或无权限；后面按未知路径处理。
+            }
+        }
+
+        if (path.Length > 0)
+        {
+            try
+            {
+                path = Path.GetFullPath(path);
+            }
+            catch (Exception)
+            {
+                // 保持原样。
+            }
+        }
+
+        var checks = new List<DiagnosisCheckDto>();
+        var evidence = new List<DiagnosisEvidenceDto>();
+        var actions = new List<string>();
+        var verdict = "unknown";
+        var summary = string.Empty;
+
+        if (path.Length == 0)
+        {
+            checks.Add(new DiagnosisCheckDto { Id = "program", Status = "error", Detail = Localizer.T("无法解析目标程序路径。") });
+            return new QueryView
+            {
+                Ok = true,
+                Diagnosis = new DiagnosisReportDto
+                {
+                    ProgramPath = path,
+                    Pid = request.DiagnoseProcessId,
+                    Verdict = "unknown",
+                    Summary = Localizer.T("无法解析目标程序路径。"),
+                    Checks = checks,
+                    Evidence = evidence,
+                    SuggestedActions = actions,
+                },
+            };
+        }
+
+        checks.Add(new DiagnosisCheckDto { Id = "path", Status = "ok", Detail = path });
+
+        if (ProtectedProcesses.IsProtected(path, out var protectedReason))
+        {
+            verdict = "protected_process";
+            summary = Localizer.T("这是系统关键/受保护进程，本工具不会阻止它。");
+            checks.Add(new DiagnosisCheckDto { Id = "protected", Status = "ok", Detail = protectedReason });
+            return new QueryView
+            {
+                Ok = true,
+                Diagnosis = new DiagnosisReportDto
+                {
+                    ProgramPath = path,
+                    Pid = request.DiagnoseProcessId,
+                    Verdict = verdict,
+                    Summary = summary,
+                    Checks = checks,
+                    Evidence = evidence,
+                    SuggestedActions = actions,
+                },
+            };
+        }
+
+        var activePolicyId = HistoryDatabase.Shared.GetActivePolicyId();
+        PolicyRecord? activePolicy = null;
+        if (!string.IsNullOrEmpty(activePolicyId))
+        {
+            activePolicy = HistoryDatabase.Shared.ReadPolicies()
+                .FirstOrDefault(p => string.Equals(p.Id, activePolicyId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var activePolicyNames = activePolicy?.RuleNames.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                                ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var baseSnapshots = activePolicy is not null ? LoadBaseRuleSnapshot() : null;
+        var currentRules = _cache.Get(RuleEngine.GetRules);
+        var rulesByName = currentRules.ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
+
+        var matchingBlock = currentRules
+            .Where(r => r.Action == FirewallAction.Block
+                        && !string.IsNullOrEmpty(r.ApplicationPath)
+                        && string.Equals(r.ApplicationPath, path, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        // 策略生效时，把被策略停用但存在于基线里的阻止规则也纳入诊断。
+        var policyDisabledBlock = false;
+        if (baseSnapshots is not null)
+        {
+            foreach (var snapshot in baseSnapshots)
+            {
+                if (!string.Equals(snapshot.Action, "block", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(snapshot.Kind, "ip", StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(snapshot.Value, path, StringComparison.OrdinalIgnoreCase)
+                    || rulesByName.ContainsKey(snapshot.Name))
+                {
+                    continue;
+                }
+
+                policyDisabledBlock = true;
+                checks.Add(new DiagnosisCheckDto
+                {
+                    Id = "policy_rule",
+                    Status = "info",
+                    Detail = Localizer.F("规则「{0}」被当前策略停用。", snapshot.Name),
+                });
+
+                evidence.Add(new DiagnosisEvidenceDto
+                {
+                    Kind = "rule",
+                    Name = snapshot.Name,
+                    Action = snapshot.Action,
+                    Scope = snapshot.Scope,
+                    Expiry = snapshot.Expiry,
+                    Detail = Localizer.T("被当前策略停用"),
+                });
+            }
+        }
+
+        if (matchingBlock.Count > 0)
+        {
+            verdict = "blocked_by_rule";
+            var rule = matchingBlock[0];
+            summary = Localizer.F("被阻止规则「{0}」拦截。", rule.Name);
+            foreach (var item in matchingBlock)
+            {
+                evidence.Add(new DiagnosisEvidenceDto
+                {
+                    Kind = "rule",
+                    Name = item.Name,
+                    Action = "block",
+                    Scope = item.Scope.Encode(),
+                    Expiry = item.Expiry.Encode(),
+                    Detail = Localizer.T("命中的阻止规则"),
+                });
+            }
+            actions.Add("open_rule");
+            if (activePolicy is not null)
+            {
+                actions.Add("open_policy");
+            }
+        }
+        else if (StrictModeHost.IsEnabled)
+        {
+            var permitted = StrictModeManager.PermittedPrograms;
+            if (!permitted.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                verdict = "blocked_by_strict_mode";
+                summary = Localizer.T("严格模式正在生效，且该程序不在放行名单中。");
+                checks.Add(new DiagnosisCheckDto
+                {
+                    Id = "strict_mode",
+                    Status = "blocked",
+                    Detail = Localizer.F("当前严格模式放行 {0} 个程序。", permitted.Count),
+                });
+                actions.Add("open_whitelist");
+                actions.Add("open_strict_mode");
+            }
+            else
+            {
+                checks.Add(new DiagnosisCheckDto { Id = "strict_mode", Status = "ok", Detail = Localizer.T("严格模式放行名单包含该程序。") });
+            }
+        }
+        else
+        {
+            checks.Add(new DiagnosisCheckDto { Id = "strict_mode", Status = "ok", Detail = Localizer.T("严格模式未开启。") });
+        }
+
+        if ((verdict == "unknown" || verdict == "ok") && policyDisabledBlock)
+        {
+            verdict = "rule_disabled_by_policy";
+            summary = Localizer.T("匹配的阻止规则被当前网络策略停用。");
+            actions.Add("open_policy");
+            actions.Add("open_rule");
+        }
+
+        if (verdict == "unknown" || verdict == "ok")
+        {
+            if (NewProgramGuardHost.GuardedPaths.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                verdict = "blocked_by_temporary_block";
+                summary = Localizer.T("该程序正被新程序提醒的临时阻止拦截。");
+                checks.Add(new DiagnosisCheckDto { Id = "temporary_block", Status = "blocked", Detail = Localizer.T("新程序临时阻止生效中。") });
+                actions.Add("release_temp_block");
+            }
+            else
+            {
+                verdict = "ok";
+                summary = Localizer.T("未发现防火墙规则阻止该程序。");
+                checks.Add(new DiagnosisCheckDto { Id = "rules", Status = "ok", Detail = Localizer.T("没有匹配的阻止规则。") });
+                actions.Add("open_events");
+            }
+        }
+
+        if (matchingBlock.Count == 0 && verdict != "blocked_by_rule" && activePolicy is not null)
+        {
+            // 只有命中基线里被策略停用的规则时才给出策略提示。
+        }
+
+        return new QueryView
+        {
+            Ok = true,
+            Diagnosis = new DiagnosisReportDto
+            {
+                ProgramPath = path,
+                Pid = request.DiagnoseProcessId,
+                Verdict = verdict,
+                Summary = summary,
+                Checks = checks,
+                Evidence = evidence,
+                SuggestedActions = actions,
+                ActivePolicyId = activePolicyId,
+                ActivePolicyName = activePolicy?.Name,
+                StrictModeActive = StrictModeHost.IsEnabled,
+            },
+        };
+    }
+
     private RulesView List(ServiceRequest request)
     {
         var list = BuildRuleDtos();
+
+        // 策略生效时，被策略停用的规则仍保留在规则库里，只是不安装到 WFP。
+        var activePolicyId = HistoryDatabase.Shared.GetActivePolicyId();
+        if (!string.IsNullOrEmpty(activePolicyId))
+        {
+            var baseSnapshots = LoadBaseRuleSnapshot();
+            var policy = HistoryDatabase.Shared.ReadPolicies()
+                .FirstOrDefault(p => string.Equals(p.Id, activePolicyId, StringComparison.OrdinalIgnoreCase));
+            if (baseSnapshots is not null && policy is not null)
+            {
+                var present = list.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var snapshot in baseSnapshots)
+                {
+                    if (present.Contains(snapshot.Name)
+                        || !policy.RuleNames.Contains(snapshot.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var group = _groups.GetGroup(snapshot.Name);
+                    list.Add(new RuleDto
+                    {
+                        Name = snapshot.Name,
+                        Kind = snapshot.Kind,
+                        Value = snapshot.Value,
+                        Action = snapshot.Action,
+                        Expiry = snapshot.Expiry,
+                        Scope = snapshot.Scope,
+                        Group = string.IsNullOrWhiteSpace(group) ? snapshot.Group : group,
+                        Enabled = false,
+                    });
+                }
+            }
+        }
 
         return new RulesView { Ok = true, Rules = list };
     }

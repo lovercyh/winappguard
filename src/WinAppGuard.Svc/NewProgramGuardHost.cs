@@ -31,6 +31,18 @@ internal static class NewProgramGuardHost
 
     private static WfpEngine? _engine;
 
+    /// <summary>6.7.0：当前被新程序临时阻止的路径列表（诊断用）。</summary>
+    internal static IReadOnlyList<string> GuardedPaths
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return Blocked.Keys.ToList();
+            }
+        }
+    }
+
     internal static void Start()
     {
         lock (Gate)

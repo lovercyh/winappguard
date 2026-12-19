@@ -76,7 +76,15 @@ internal static class CliRunner
             or CommandKind.NetworkUnblock
             or CommandKind.NetworkUnblockAll
             or CommandKind.NetworkSetAdapter
-            or CommandKind.NetworkSetCategories;
+            or CommandKind.NetworkSetCategories
+            or CommandKind.PolicyActivate
+            or CommandKind.PolicyDeactivate;
+
+        if (options.Kind is (CommandKind.PolicyActivate or CommandKind.PolicyDeactivate)
+            && !options.Confirmed)
+        {
+            needsElevation = false;
+        }
 
         // 预览不写系统，不应因为没提权就直接拒绝。
         if (options.DryRun
@@ -139,6 +147,13 @@ internal static class CliRunner
                 CommandKind.Doctor => RunDoctor(options),
                 CommandKind.Connections => RunConnections(options),
                 CommandKind.Dns => RunDns(options),
+                CommandKind.Diagnose => RunDiagnose(options),
+                CommandKind.RuleStats => RunRuleStats(options),
+                CommandKind.RecentBlocks => RunRecentBlocks(options),
+                CommandKind.PolicyList => RunPolicyList(options),
+                CommandKind.PolicyShow => RunPolicyShow(options),
+                CommandKind.PolicyActivate => RunPolicyActivate(options),
+                CommandKind.PolicyDeactivate => RunPolicyDeactivate(options),
                 _ => ExitOk,
             };
         }
@@ -2289,6 +2304,338 @@ internal static class CliRunner
 
     private static bool IsJson(CommandLineOptions options)
         => options.Json || string.Equals(options.Format, "json", StringComparison.OrdinalIgnoreCase);
+
+    private static QueryView? QuerySmart(ServiceRequest request, out string? error)
+    {
+        var response = ServiceClient.TryRequest(request, TimeSpan.FromSeconds(15), out error);
+        if (response is not { Ok: true })
+        {
+            error = response?.Error ?? error ?? (Localizer.IsEnglish
+                ? "Service did not return a result."
+                : "服务没有返回结果。");
+            return null;
+        }
+
+        return response as QueryView;
+    }
+
+    private static int RunDiagnose(CommandLineOptions options)
+    {
+        var request = new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.QueryDiagnose,
+            DiagnoseProgramPath = options.ProgramPath,
+            DiagnoseProcessId = options.Pid ?? 0,
+        };
+
+        var view = QuerySmart(request, out var error);
+        if (view?.Diagnosis is null)
+        {
+            return Fail(options, "DIAGNOSE_FAILED",
+                Localizer.IsEnglish ? $"Diagnosis failed: {error}" : $"诊断失败：{error}",
+                ExitFailed);
+        }
+
+        var report = view.Diagnosis;
+
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(report, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            Console.WriteLine(Localizer.IsEnglish
+                ? $"Verdict: {report.Verdict}"
+                : $"结论：{VerdictText(report.Verdict)}");
+            Console.WriteLine(report.Summary);
+            foreach (var check in report.Checks)
+            {
+                Console.WriteLine($"  [{check.Status}] {check.Detail}");
+            }
+            foreach (var item in report.Evidence)
+            {
+                Console.WriteLine($"  rule: {item.Name} action={item.Action} scope={item.Scope} expiry={item.Expiry}");
+            }
+        }
+
+        return report.Verdict is "blocked_by_rule" or "blocked_by_strict_mode"
+            or "blocked_by_temporary_block" or "rule_disabled_by_policy"
+            ? 10
+            : ExitOk;
+    }
+
+    private static string VerdictText(string verdict)
+        => verdict switch
+        {
+            "ok" => Localizer.IsEnglish ? "no blocking rule found" : "未发现阻止",
+            "blocked_by_rule" => Localizer.IsEnglish ? "blocked by rule" : "被阻止规则拦截",
+            "blocked_by_strict_mode" => Localizer.IsEnglish ? "blocked by strict mode" : "被严格模式拦截",
+            "blocked_by_temporary_block" => Localizer.IsEnglish ? "blocked temporarily" : "被临时阻止",
+            "rule_disabled_by_policy" => Localizer.IsEnglish ? "disabled by policy" : "被当前策略停用",
+            "protected_process" => Localizer.IsEnglish ? "protected process" : "受保护进程",
+            _ => verdict,
+        };
+
+    private static int RunRuleStats(CommandLineOptions options)
+    {
+        var view = QuerySmart(new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.QueryRuleStats,
+            QueryLimit = options.Limit,
+        }, out var error);
+
+        if (view is null)
+        {
+            return Fail(options, "RULE_STATS_FAILED",
+                Localizer.IsEnglish ? $"Failed to read rule stats: {error}" : $"读取规则命中统计失败：{error}",
+                ExitFailed);
+        }
+
+        var stats = view.RuleHitStats ?? new List<RuleHitStatDto>();
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(new { stats }, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            if (stats.Count == 0)
+            {
+                Console.WriteLine(Localizer.IsEnglish ? "No rule hits recorded." : "暂无规则命中记录。");
+            }
+            foreach (var item in stats)
+            {
+                Console.WriteLine($"{item.HitCount}\t{item.LastHitUtc?.ToLocalTime():yyyy-MM-dd HH:mm:ss}\t{item.RuleName}\t{item.LastProgram}\t{item.LastRemote}");
+            }
+        }
+
+        return ExitOk;
+    }
+
+    private static int RunRecentBlocks(CommandLineOptions options)
+    {
+        var view = QuerySmart(new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.QueryRecentBlocks,
+            QueryLimit = options.Limit,
+        }, out var error);
+
+        if (view is null)
+        {
+            return Fail(options, "RECENT_BLOCKS_FAILED",
+                Localizer.IsEnglish ? $"Failed to read recent blocks: {error}" : $"读取最近拦截失败：{error}",
+                ExitFailed);
+        }
+
+        var blocks = view.RecentBlocks ?? new List<RecentBlockDto>();
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(new { blocks }, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            if (blocks.Count == 0)
+            {
+                Console.WriteLine(Localizer.IsEnglish ? "No recent blocks." : "暂无最近拦截记录。");
+            }
+            foreach (var item in blocks)
+            {
+                Console.WriteLine($"{item.TimeUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}\t{item.ProcessPath}\t{item.RemoteAddress}:{item.RemotePort}\t{item.RuleName}");
+            }
+        }
+
+        return ExitOk;
+    }
+
+    private static int RunPolicyList(CommandLineOptions options)
+    {
+        var view = QuerySmart(new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.QueryPolicies,
+        }, out var error);
+
+        if (view is null)
+        {
+            return Fail(options, "POLICY_LIST_FAILED",
+                Localizer.IsEnglish ? $"Failed to read policies: {error}" : $"读取策略失败：{error}",
+                ExitFailed);
+        }
+
+        var policies = view.Policies ?? new List<PolicyDto>();
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(new { activePolicyId = view.ActivePolicyId, policies }, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            Console.WriteLine(Localizer.IsEnglish
+                ? $"Active policy: {view.ActivePolicyId ?? "(none)"}"
+                : $"当前策略：{view.ActivePolicyId ?? "（未启用）"}");
+            foreach (var policy in policies)
+            {
+                var active = string.Equals(policy.Id, view.ActivePolicyId, StringComparison.OrdinalIgnoreCase)
+                    ? "* "
+                    : "  ";
+                Console.WriteLine($"{active}{policy.Name}\t{policy.Id}\t{policy.RuleNames.Count} rules");
+            }
+        }
+
+        return ExitOk;
+    }
+
+    private static int RunPolicyShow(CommandLineOptions options)
+    {
+        var view = QuerySmart(new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.QueryPolicies,
+        }, out var error);
+
+        if (view is null)
+        {
+            return Fail(options, "POLICY_SHOW_FAILED",
+                Localizer.IsEnglish ? $"Failed to read policies: {error}" : $"读取策略失败：{error}",
+                ExitFailed);
+        }
+
+        var wanted = options.ProgramPath ?? string.Empty;
+        var policy = (view.Policies ?? new List<PolicyDto>()).FirstOrDefault(p =>
+            string.Equals(p.Id, wanted, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p.Name, wanted, StringComparison.OrdinalIgnoreCase));
+
+        if (policy is null)
+        {
+            return Fail(options, "POLICY_NOT_FOUND",
+                Localizer.IsEnglish ? $"Policy not found: {wanted}" : $"找不到策略：{wanted}",
+                ExitNotFound);
+        }
+
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(new { activePolicyId = view.ActivePolicyId, policy }, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            Console.WriteLine($"{policy.Name} ({policy.Id})");
+            foreach (var rule in policy.RuleNames)
+            {
+                Console.WriteLine($"  {rule}");
+            }
+        }
+
+        return ExitOk;
+    }
+
+    private static int RunPolicyActivate(CommandLineOptions options)
+    {
+        var wanted = options.ProgramPath ?? string.Empty;
+
+        if (!options.Confirmed)
+        {
+            var list = QuerySmart(new ServiceRequest { Command = ServiceProtocol.Commands.QueryPolicies }, out var listError);
+            if (list is null)
+            {
+                return Fail(options, "POLICY_LIST_FAILED",
+                    Localizer.IsEnglish ? $"Failed to read policies: {listError}" : $"读取策略失败：{listError}",
+                    ExitFailed);
+            }
+
+            var policy = (list.Policies ?? new List<PolicyDto>()).FirstOrDefault(p =>
+                string.Equals(p.Id, wanted, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p.Name, wanted, StringComparison.OrdinalIgnoreCase));
+            if (policy is null)
+            {
+                return Fail(options, "POLICY_NOT_FOUND",
+                    Localizer.IsEnglish ? $"Policy not found: {wanted}" : $"找不到策略：{wanted}",
+                    ExitNotFound);
+            }
+
+            if (IsJson(options))
+            {
+                CliJson.WriteSuccess(new { policy = policy.Name, ruleCount = policy.RuleNames.Count, confirmed = false }, VersionText);
+            }
+            else
+            {
+                Console.WriteLine(Localizer.IsEnglish
+                    ? $"Policy '{policy.Name}' has {policy.RuleNames.Count} selected rule(s). Add --yes to activate."
+                    : $"策略「{policy.Name}」包含 {policy.RuleNames.Count} 条规则，确认切换请加 --yes。");
+            }
+            return ExitOk;
+        }
+
+        var response = ServiceClient.TryRequest(new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.PolicyActivate,
+            PolicyName = wanted,
+            PolicyConfirm = true,
+        }, TimeSpan.FromSeconds(30), out var error);
+
+        if (response is not { Ok: true })
+        {
+            return Fail(options, "POLICY_ACTIVATE_FAILED",
+                Localizer.IsEnglish ? $"Failed to activate policy: {response?.Error ?? error}" : $"启用策略失败：{response?.Error ?? error}",
+                ExitFailed);
+        }
+
+        var view = response as QueryView;
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(new
+            {
+                activePolicyId = view?.ActivePolicyId,
+                preview = view?.PolicyPreview,
+            }, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            Console.WriteLine(Localizer.IsEnglish
+                ? $"Policy activated: {view?.PolicyPreview?.PolicyName ?? wanted}"
+                : $"已启用策略：{view?.PolicyPreview?.PolicyName ?? wanted}");
+        }
+
+        return ExitOk;
+    }
+
+    private static int RunPolicyDeactivate(CommandLineOptions options)
+    {
+        if (!options.Confirmed)
+        {
+            if (IsJson(options))
+            {
+                CliJson.WriteError("CONFIRMATION_REQUIRED",
+                    Localizer.IsEnglish ? "Add --yes to deactivate the current policy." : "停用当前策略请加 --yes。");
+            }
+            else
+            {
+                Console.WriteLine(Localizer.IsEnglish
+                    ? "Nothing changed. Add --yes to deactivate the current policy."
+                    : "未停用策略。确认请加 --yes。");
+            }
+            return ExitUsage;
+        }
+
+        var response = ServiceClient.TryRequest(new ServiceRequest
+        {
+            Command = ServiceProtocol.Commands.PolicyDeactivate,
+            PolicyConfirm = true,
+        }, TimeSpan.FromSeconds(30), out var error);
+
+        if (response is not { Ok: true })
+        {
+            return Fail(options, "POLICY_DEACTIVATE_FAILED",
+                Localizer.IsEnglish ? $"Failed to deactivate policy: {response?.Error ?? error}" : $"停用策略失败：{response?.Error ?? error}",
+                ExitFailed);
+        }
+
+        if (IsJson(options))
+        {
+            CliJson.WriteSuccess(new { activePolicyId = (response as QueryView)?.ActivePolicyId }, VersionText);
+        }
+        else if (!options.Quiet)
+        {
+            Console.WriteLine(Localizer.IsEnglish ? "Policy deactivated; all rules are active again." : "已停用策略，全部规则恢复生效。");
+        }
+
+        return ExitOk;
+    }
 
     private static string T(string chinese, string english)
         => Localizer.IsEnglish ? english : chinese;

@@ -3149,7 +3149,7 @@ internal static class Program
             Enabled = true,
             Running = true,
             Collecting = true,
-            SuricataVersion = "8.0.7",
+            SuricataVersion = "8.0.9",
             RulesVersion = "ET Open 7.0.3",
             RuleCount = 48_227,
             RuleProfile = "curated",

@@ -10,11 +10,12 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.7.2**
+> **Current release: 6.7.3**
 >
-> - Incident engine fixes: restarts no longer overwrite old chains, engine access is serialized, async persistence no longer blocks the engine thread on a full queue, pending backfill validates process start time, and BlockEvasion semantics are corrected.
-> - The installer displays the version being installed in its title and install/repair/upgrade messages.
-> - All 6.7.1 policy correctness, audit/hit-statistics and diagnosis/CLI fixes remain, along with the 6.7.0 diagnosis, policy, hit-statistics, recent-block and CLI commands.
+> - Refreshed rules and intelligence data: false-positive-filtered ET Open 2026-12-30 (standard 12,608 / all 35,872), ThreatFox 2026-12-30 (53,513 IPs / 33,797 domains), IOC hash database 68,559 entries, and IEEE OUI; removed the ThreatFox IP-only rule and legacy per-IOC rules; Npcap remains 1.90.
+> - Bundled Suricata upgraded to 8.0.9; install/repair detects older versions and replaces them.
+> - Build and acceptance documentation now consistently invoke scripts with PowerShell 7 (`pwsh`).
+> - All 6.7.2 incident-engine fixes, 6.7.1 policy/statistics/diagnosis fixes and 6.7.0 features remain.
 > - 6.6.1 UI fixes and the unified default UI font remain included.
 > - Incident chains link processes, network flows, DNS, alerts and blocks into an explainable attack story.
 > - Dark mode and interactive Windows Toast notifications; dark mode applies after a restart.
@@ -94,7 +95,7 @@ More screenshots: [`docs/screenshots`](docs/screenshots).
 git clone https://github.com/lovercyh/winappguard.git
 cd winappguard
 dotnet build WinAppGuard.sln -c Debug
-powershell -ExecutionPolicy Bypass -File .\build\publish.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\build\publish.ps1
 ```
 
 - [CHANGELOG](CHANGELOG.md) · [Security notes](docs/安全说明.md) · [CLI](docs/5.3-CLI.md) · [Acceptance checklist](docs/验收清单.md)

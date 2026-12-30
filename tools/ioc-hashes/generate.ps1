@@ -1,6 +1,7 @@
 param(
     [string]$ThreatFox = 'threatfox/full.csv',
     [string]$GenRepo = '',
+    [string]$GenCommitId = '',
     [string]$Output = 'third_party/ioc-hashes',
     [int]$MinConfidence = 50
 )
@@ -94,8 +95,12 @@ foreach ($row in $rows) {
 
 # ---- Gen Threat Labs (samples.sha256 only) ----
 if ($GenRepo) {
-    $genCommit = (& git -C $GenRepo rev-parse HEAD 2>$null).Trim()
-    if (-not $genCommit) { $genCommit = 'unknown' }
+    if (-not [string]::IsNullOrWhiteSpace($GenCommitId)) {
+        $genCommit = $GenCommitId.Trim()
+    } else {
+        $gitHead = & git -C $GenRepo rev-parse HEAD 2>$null
+        $genCommit = if ($gitHead) { $gitHead.Trim() } else { 'unknown' }
+    }
 
     $files = Get-ChildItem $GenRepo -Recurse -File -Filter 'samples.sha256'
     foreach ($file in $files) {

@@ -2,7 +2,7 @@
     5.12 覆盖安装矩阵（只在 VM 里跑，会安装/卸载服务并修改 WFP 规则）
 
     用法（管理员 PowerShell）：
-        powershell -ExecutionPolicy Bypass -File .\build\upgrade-matrix.ps1 `
+        pwsh -NoProfile -ExecutionPolicy Bypass -File .\build\upgrade-matrix.ps1 `
             -OldSetup "A:\backup\5.10.1\WinAppGuardSetup.exe" `
             -NewSetup ".\dist\WinAppGuardSetup.exe"
 

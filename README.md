@@ -10,11 +10,12 @@
 
 WinAppGuard 不让你翻程序列表，而是直接展示**当前正在联网的连接**：从「现在是哪个程序在联网」出发，到「已阻止」结束。
 
-> **当前版本 6.7.2**
+> **当前版本 6.7.3**
 >
-> - 修复事件链引擎：重启不再覆盖旧链，引擎并发访问串行化，异步持久化队列不再阻塞引擎线程，Pending 回填校验进程启动时间，BlockEvasion 语义修正。
-> - 安装器在标题和安装/修复/升级过程中显示当前正在安装的版本号。
-> - 6.7.1 的策略正确性、审计/命中统计口径、诊断/CLI 修复，以及 6.7.0 的诊断、策略、命中统计、最近拦截与 CLI 命令继续保留。
+> - 刷新规则与情报数据：过滤误报后的 ET Open 2026-12-30（标准档 12,608 / 全量档 35,872）、ThreatFox 2026-12-30（53,513 IP / 33,797 域名）、IOC 哈希库 68,559 条、IEEE OUI；移除 ThreatFox 纯 IP 规则与旧逐条规则；Npcap 保持 1.90。
+> - 随包 Suricata 升级到 8.0.9，安装/修复支持旧版检测并替换。
+> - 构建与验收文档统一使用 PowerShell 7（`pwsh`）执行脚本。
+> - 6.7.2 的事件链引擎修复、6.7.1 的策略/统计/诊断修复及 6.7.0 功能继续保留。
 > - 6.6.1 的界面修复与默认字体统一保持。
 > - 新增事件链：把进程、网络、DNS、告警和阻断串成可解释的攻击链。
 > - 新增深色模式和可交互 Windows Toast；深色模式重启后生效。
@@ -94,7 +95,7 @@ WinAppGuard 不让你翻程序列表，而是直接展示**当前正在联网的
 git clone https://github.com/lovercyh/winappguard.git
 cd winappguard
 dotnet build WinAppGuard.sln -c Debug
-powershell -ExecutionPolicy Bypass -File .\build\publish.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\build\publish.ps1
 ```
 
 - [CHANGELOG](CHANGELOG.md) · [安全说明](docs/安全说明.md) · [CLI](docs/5.3-CLI.md) · [验收清单](docs/验收清单.md)

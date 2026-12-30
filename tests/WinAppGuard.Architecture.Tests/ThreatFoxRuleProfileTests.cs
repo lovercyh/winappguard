@@ -53,9 +53,9 @@ public sealed class ThreatFoxDatasetTests
             @"C:\ProgramData\WinAppGuard\threatfox\threatfox-ips.txt",
             @"C:\ProgramData\WinAppGuard\threatfox\threatfox-domains.b64");
 
-        Assert.Equal(3, rules.Count);
-        Assert.Contains(rules, rule => rule.Contains("type ipv4", StringComparison.Ordinal)
-                                       && rule.Contains("ip.dst", StringComparison.Ordinal));
+        Assert.Equal(2, rules.Count);
+        Assert.DoesNotContain(rules, rule => rule.Contains("ip.dst", StringComparison.Ordinal)
+                                             || rule.Contains("9300001", StringComparison.Ordinal));
         Assert.Contains(rules, rule => rule.Contains("dns.query", StringComparison.Ordinal)
                                        && rule.Contains("type string", StringComparison.Ordinal));
         Assert.Contains(rules, rule => rule.Contains("tls.sni", StringComparison.Ordinal));

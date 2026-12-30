@@ -1,8 +1,8 @@
-﻿# 3.5 自动验收（VM）
+# 3.5 自动验收（VM）
 #
 # 用法（管理员 PowerShell）：
-#   powershell -ExecutionPolicy Bypass -File .\3.5-验收脚本.ps1
-#   powershell -ExecutionPolicy Bypass -File .\3.5-验收脚本.ps1 -SkipServiceRestart
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\3.5-验收脚本.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\3.5-验收脚本.ps1 -SkipServiceRestart
 #
 # 它会：
 #   1. 检查安装版本 / 服务状态；

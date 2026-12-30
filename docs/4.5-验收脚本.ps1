@@ -1,7 +1,7 @@
-﻿# 4.5 自动验收（VM）：UDP/ICMP 扫描 · 名称解析投毒 · 本机配置完整性
+# 4.5 自动验收（VM）：UDP/ICMP 扫描 · 名称解析投毒 · 本机配置完整性
 #
 # 用法（管理员 PowerShell，项目根目录）：
-#   powershell -ExecutionPolicy Bypass -File .\docs\4.5-验收脚本.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\docs\4.5-验收脚本.ps1
 #
 # 只读/自动化部分：跑自检与服务端测试；不会修改系统设置。
 # 手工攻击用例在最后打印，需要 Kali / Responder / nmap 配合。

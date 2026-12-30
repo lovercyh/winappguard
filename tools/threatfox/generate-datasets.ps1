@@ -34,6 +34,21 @@ if (-not (Test-Path $allowlistPath)) {
     throw "Missing allowlist: $allowlistPath"
 }
 
+$ipExclusionsPath = Join-Path $PSScriptRoot "ip-exclusions.txt"
+$ipExclusions = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+
+if (Test-Path $ipExclusionsPath) {
+    foreach ($line in [IO.File]::ReadLines($ipExclusionsPath)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('#')) { continue }
+        $ip = ($line -split "`t")[0].Trim()
+        if ($ip.Length -gt 0) { [void]$ipExclusions.Add($ip) }
+    }
+}
+
+if ($ipExclusions.Count -eq 0) {
+    throw "Missing or empty IP exclusion list: $ipExclusionsPath"
+}
+
 # 6.5.0：allowlist 的唯一来源；C# 运行时也从同一份 JSON 读取。
 $allowlist = @(
     (Get-Content $allowlistPath -Raw -Encoding UTF8 | ConvertFrom-Json) |
@@ -104,9 +119,10 @@ foreach ($row in $rows) {
             $parsedAddress = $null
             if ([System.Net.IPAddress]::TryParse($hostText, [ref]$parsedAddress)) {
                 $address = $parsedAddress
+                $addressText = $address.ToString()
 
-                if (-not (Test-PrivateIp $address)) {
-                    if ($ips.Add($address.ToString())) { $ipCount++ }
+                if ((-not (Test-PrivateIp $address)) -and (-not $ipExclusions.Contains($addressText))) {
+                    if ($ips.Add($addressText)) { $ipCount++ }
                 }
             }
         }
@@ -126,8 +142,9 @@ foreach ($row in $rows) {
                 $parsedHost = $null
                 if ([System.Net.IPAddress]::TryParse($hostName, [ref]$parsedHost)) {
                     $address = $parsedHost
-                    if (-not (Test-PrivateIp $address)) {
-                        if ($ips.Add($address.ToString())) { $ipCount++ }
+                    $addressText = $address.ToString()
+                    if ((-not (Test-PrivateIp $address)) -and (-not $ipExclusions.Contains($addressText))) {
+                        if ($ips.Add($addressText)) { $ipCount++ }
                     }
                 }
                 else {
@@ -158,6 +175,7 @@ $manifest = [ordered]@{
     minConfidence   = $MinConfidence
     ips             = $ips.Count
     domains         = $domains.Count
+    excludedIps     = $ipExclusions.Count
     generatedUtc    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss")
 }
 
@@ -169,3 +187,4 @@ $manifest = [ordered]@{
 Write-Host "ThreatFox datasets:"
 Write-Host "  IPs     = $($ips.Count)"
 Write-Host "  Domains = $($domains.Count)"
+Write-Host "  IP exclusions = $($ipExclusions.Count)"

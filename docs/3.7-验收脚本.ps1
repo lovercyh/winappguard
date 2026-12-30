@@ -1,8 +1,8 @@
-﻿# 3.7 自动验收（VM）
+# 3.7 自动验收（VM）
 #
 # 用法（管理员 PowerShell）：
-#   powershell -ExecutionPolicy Bypass -File .\3.7-验收脚本.ps1
-#   powershell -ExecutionPolicy Bypass -File .\3.7-验收脚本.ps1 -SkipServiceRestart
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\3.7-验收脚本.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\3.7-验收脚本.ps1 -SkipServiceRestart
 #
 # 顺序：版本 → 重启服务 → IDS 离线规则 → 流量页回归 → 独立 ETW
 #       → 3.5/3.6 回归 → IDS 服务端 → 临时锁网 → 清空流量（最后）

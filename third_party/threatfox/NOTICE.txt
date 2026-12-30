@@ -1,0 +1,32 @@
+ThreatFox IOC snapshot
+======================
+
+Source      : https://threatfox.abuse.ch/ (abuse.ch AG)
+Snapshot    : 2026-12-30
+Terms       : https://threatfox.abuse.ch/faq/#tos
+              https://abuse.ch/terms-of-use/
+
+Files
+-----
+full.csv                  ThreatFox full dump (CSV), SHA256 74521E5FFC7CAC38091971775E717A0692E3DE5868B9BBDE51060578EFD56EA3
+
+Usage in WinAppGuard
+--------------------
+- full.csv is parsed locally into an IP / domain / file-hash index.
+- Matching is alert-only; nothing is blocked from this data.
+- The build-time script tools/threatfox/generate-datasets.ps1 creates
+  threatfox-ips.txt and threatfox-domains.b64 from full.csv.
+- Suricata uses the domain dataset through two fixed dataset rules
+  (SID 9300002/9300003). The IP-only rule (SID 9300001) was removed
+  because matching ip:port and URL host IP IOCs without port/SNI context
+  caused false positives on shared and reserved address space.
+- Shared/reserved addresses listed in tools/threatfox/ip-exclusions.txt
+  are excluded from the IP dataset.
+
+Licensing
+---------
+ThreatFox data is provided by abuse.ch under its Terms of Use. Feodo Tracker,
+SSL Blacklist and YARAify are CC0; ThreatFox (and URLhaus / MalwareBazaar)
+may require a paid subscription managed by Spamhaus for commercial use or
+redistribution. Review the terms above before distributing builds that
+contain this snapshot.

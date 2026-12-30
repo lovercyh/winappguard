@@ -1,8 +1,8 @@
-﻿# 3.6 自动验收（VM）
+# 3.6 自动验收（VM）
 #
 # 用法（管理员 PowerShell）：
-#   powershell -ExecutionPolicy Bypass -File .\3.6-验收脚本.ps1
-#   powershell -ExecutionPolicy Bypass -File .\3.6-验收脚本.ps1 -SkipServiceRestart
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\3.6-验收脚本.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\3.6-验收脚本.ps1 -SkipServiceRestart
 #
 # 顺序：版本 → 重启服务 → 离线流量页 → 独立 ETW → 3.5 回归
 #       → 临时锁网 → 清空流量（最后）→ ETW 会话 → 服务日志。

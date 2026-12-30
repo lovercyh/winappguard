@@ -1,7 +1,7 @@
-﻿# WinAppGuard 5.0 网络被动检测验收脚本
+# WinAppGuard 5.0 网络被动检测验收脚本
 #
 # 用法（管理员 PowerShell）：
-#   powershell -ExecutionPolicy Bypass -File .\5.0-验收脚本.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\5.0-验收脚本.ps1
 #
 # 只检查已安装环境和基础状态，不生成恶意流量。
 
@@ -42,7 +42,7 @@ Check '全量规则存在' (Test-Path $all)
 
 if (Test-Path $standard) {
     $count = (Get-Content $standard | Where-Object { $_ -match '^(alert|drop|pass|reject)\s' }).Count
-    Check '标准规则数量约 12,528' ($count -gt 12000) "$count"
+    Check '标准规则数量约 12,608' ($count -gt 12000) "$count"
 }
 
 $eve = Join-Path $suricataDir 'eve.json'

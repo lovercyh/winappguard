@@ -14,6 +14,26 @@
 >     断言清单（「已完成并可断言的部分」）、"尚未发布"这类当时的状态描述。
 >     断言数字请只写在 `docs/测试用例.md` 里。
 
+## [6.7.3] - 2026-12-30
+
+> 6.7.3：刷新 ET Open、ThreatFox、IOC 哈希库和 OUI 数据，升级随包 Suricata，统一使用 PowerShell 7 调用脚本。
+
+### 变更
+
+- **ET Open**：更新到 2026-12-30 官方规则快照，并应用过滤规则包（排除 17,453 个误报 SID）；标准档 12,608 条、全量档 35,872 条，分类文件重新生成；排除清单保存到 `tools/et-open/false-positive-exclusions.tsv`。
+- **ThreatFox**：更新 `full.csv` 和 `NOTICE.txt`，快照日期 2026-12-30；本地数据集更新为 53,513 个 IP、33,797 个域名（排除 6 个共享/保留 IP，继续过滤 allowlist）；删除旧的逐条 `threatfox_suricata.rules`。Suricata 仅保留域名数据规则 SID 9300002/9300003，移除纯 IP 规则 SID 9300001；本地 `ip:port` 匹配要求 IP 与端口同时一致，不收录 URL 裸 IP 与 CGNAT 地址。
+- **IOC 哈希库**：更新为 ThreatFox 65,029 条 + Gen Threat Labs 3,530 条，合计 68,559 条；`manifest.json` 更新来源时间和哈希。
+- **IEEE OUI**：更新 MA-L 厂商前缀表 `third_party/oui/oui.csv`。
+- **Suricata**：随包安装包升级到官方 `Suricata-8.0.9-1-64bit.msi`；安装/修复时可检测旧版本并替换，升级到 8.0.9 后不再重复解包。
+- **PowerShell**：构建脚本调用示例、CI 步骤和相关文档统一改为 `pwsh`（PowerShell 7）；`tools/ioc-hashes/generate.ps1` 支持在只提供 `samples.sha256` 时用 `-GenCommitId` 标注来源 commit。
+- 新增 `docs/6.7.3-规则数据更新.md`。
+
+### 说明
+
+- Npcap 保持 1.90 不变。
+- ThreatFox 数据受 abuse.ch 条款约束；`threatfox/NOTICE.txt` 与 `THIRD-PARTY-NOTICES.md` 已更新来源与哈希。
+- SQLite schema 仍为 v3，无需迁移。
+
 ## [6.7.2] - 2026-12-30
 
 > 6.7.2：事件链引擎正确性与持久化可靠性修复，以及安装器显示当前安装版本号。

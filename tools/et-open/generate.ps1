@@ -13,6 +13,23 @@ if (-not (Test-Path $sourceDir)) {
     throw "找不到 ET Open 规则目录：$sourceDir"
 }
 
+$exclusionsPath = Join-Path $PSScriptRoot 'false-positive-exclusions.tsv'
+$excludedSids = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+
+if (Test-Path $exclusionsPath) {
+    foreach ($line in [IO.File]::ReadLines($exclusionsPath)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith('#')) { continue }
+        $sid = ($line -split "`t")[0].Trim()
+        if ($sid -match '^\d+$') { [void]$excludedSids.Add($sid) }
+    }
+}
+
+function Get-RuleSid([string]$ruleLine) {
+    $match = [regex]::Match($ruleLine, '\bsid\s*:\s*(\d+)\s*;')
+    if ($match.Success) { return $match.Groups[1].Value }
+    return ''
+}
+
 $sourceFiles = @(
     "emerging-malware.rules",
     "emerging-exploit.rules",
@@ -82,6 +99,9 @@ foreach ($file in $sourceFiles) {
         if ($line -notmatch "attack_target Client_Endpoint") { continue }
         if ($line -match "affected_product " -and $line -notmatch "affected_product Windows") { continue }
 
+        $sid = Get-RuleSid $line
+        if ($sid.Length -gt 0 -and $excludedSids.Contains($sid)) { continue }
+
         $category = Get-Category $line
         $buckets[$category].Add($line)
         $counts[$category]++
@@ -120,6 +140,8 @@ foreach ($file in Get-ChildItem $sourceDir -Filter "*.rules" | Sort-Object Name)
     foreach ($line in [IO.File]::ReadLines($file.FullName)) {
         if (-not $line.StartsWith("alert ")) { continue }
         if ($line -match "file\.magic") { continue }
+        $sid = Get-RuleSid $line
+        if ($sid.Length -gt 0 -and $excludedSids.Contains($sid)) { continue }
         $all.Add($line)
     }
 }
@@ -176,6 +198,7 @@ $readme = @"
     current_events / phishing
   - 不含 phishing
 - ``all.rules``：全量合并，剔除 Suricata 8 不支持的 ``file.magic`` 规则。
+- ``tools/et-open/false-positive-exclusions.tsv``：经人工批准的误报 SID 清单；这些 SID 不进入标准档、分类文件和全量档，原始规则包保持不变。
 
 许可证：
 
@@ -195,3 +218,4 @@ foreach ($name in $categories.Keys) {
     Write-Host ("  {0,-10} = {1}" -f $name, $counts[$name])
 }
 Write-Host "  过滤 file.magic = $magic"
+Write-Host "  排除清单 SID = $($excludedSids.Count)"

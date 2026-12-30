@@ -1,8 +1,8 @@
-﻿<#
+<#
     WinAppGuard 防火墙验证工具 —— 单文件发布脚本
 
     用法（在项目根目录执行）：
-        powershell -ExecutionPolicy Bypass -File .\tools\publish-check.ps1
+        pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\publish-check.ps1
 
     产出：
         dist-tools\WinAppGuard.FirewallCheck.exe

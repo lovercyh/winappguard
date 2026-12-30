@@ -180,15 +180,13 @@ internal static class SuricataHost
         string ipsPath,
         string domainsPath)
     {
-        var ips = ipsPath.Replace('\\', '/');
+        _ = ipsPath;
         var domains = domainsPath.Replace('\\', '/');
 
+        // 6.7.3：移除纯 IP 规则 SID 9300001——ThreatFox 的 ip:port IOC 在没有端口上下文时
+        // 会对共享/保留 IP 产生误报；IP 数据集仍随包保留供本地 ip:port 精确匹配。
         return new[]
         {
-            "alert ip $HOME_NET any -> any any (msg:\"ThreatFox IOC IP hit\"; " +
-            $"ip.dst; dataset:isset,threatfox_ips,type ipv4,load {ips}; " +
-            "classtype:trojan-activity; sid:9300001; rev:1; metadata: source threatfox;)",
-
             "alert dns $HOME_NET any -> any any (msg:\"ThreatFox IOC domain hit (DNS)\"; " +
             $"dns.query; dataset:isset,threatfox_domains,type string,load {domains}; " +
             "classtype:trojan-activity; sid:9300002; rev:1; metadata: source threatfox;)",
@@ -672,18 +670,17 @@ internal static class SuricataHost
 
     private static void AppendThreatFoxDatasetRules(StreamWriter writer)
     {
-        var ips = ServicePaths.ThreatFoxIpsFile;
         var domains = ServicePaths.ThreatFoxDomainsFile;
 
-        if (!File.Exists(ips) || !File.Exists(domains))
+        if (!File.Exists(domains))
         {
-            writer.WriteLine("# ThreatFox datasets not installed; IOC matching still runs in-process.");
+            writer.WriteLine("# ThreatFox domain dataset not installed; IOC matching still runs in-process.");
             return;
         }
 
-        writer.WriteLine("# ThreatFox IOC datasets (ipv4 + domains)");
+        writer.WriteLine("# ThreatFox IOC domains (DNS/SNI only; IP rule SID 9300001 removed)");
 
-        foreach (var line in BuildThreatFoxDatasetRules(ips, domains))
+        foreach (var line in BuildThreatFoxDatasetRules(ServicePaths.ThreatFoxIpsFile, domains))
         {
             writer.WriteLine(line);
         }

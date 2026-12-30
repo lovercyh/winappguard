@@ -27,7 +27,8 @@ internal static class EmbeddedPayload
     internal const string NpcapLicenseName = NpcapInstaller.LicenseFileName;
 
     // 5.0：随包 Suricata + ET Open。全部放在 payload 根目录，安装时再分目录。
-    internal const string SuricataMsiName = "Suricata-8.0.7-1-64bit.msi";
+    internal const string SuricataVersion = "8.0.9";
+    internal const string SuricataMsiName = "Suricata-8.0.9-1-64bit.msi";
     internal const string EtRulesZipName = "emerging.rules.zip";
     internal const string EtStandardRulesName = "standard.rules";
     internal const string EtAllRulesName = "all.rules";

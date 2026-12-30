@@ -76,7 +76,7 @@ jobs:
 
       # 验证发布链路本身是通的（产出单文件 exe），但不发布。
       - name: 验证发布脚本
-        run: powershell -ExecutionPolicy Bypass -File .\build\publish.ps1
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .\build\publish.ps1
 
       - name: 确认发布产物
         shell: pwsh

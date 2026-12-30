@@ -1,8 +1,8 @@
-﻿<#
+<#
     WinAppGuard 单文件发布脚本
 
     用法（在项目根目录执行）：
-        powershell -ExecutionPolicy Bypass -File .\build\publish.ps1
+        pwsh -NoProfile -ExecutionPolicy Bypass -File .\build\publish.ps1
 
     产出：
         dist\WinAppGuard.exe    —— win-x64 自包含单文件，双击即可运行
@@ -108,7 +108,7 @@ $payloadDir = Join-Path $root 'build\_payload'
 $payloadZip = Join-Path $root 'build\_payload.zip'
 $npcapInstaller = Join-Path $root 'third_party\npcap\npcap-1.90.exe'
 $npcapLicense = Join-Path $root 'third_party\npcap\LICENSE.txt'
-$suricataMsi = Join-Path $root 'third_party\suricata\Suricata-8.0.7-1-64bit.msi'
+$suricataMsi = Join-Path $root 'third_party\suricata\Suricata-8.0.9-1-64bit.msi'
 $suricataOffer = Join-Path $root 'third_party\suricata\SOURCE-OFFER.md'
 $etDir = Join-Path $root 'third_party\et-open'
 $etCategoriesDir = Join-Path $etDir 'standard'
@@ -155,7 +155,7 @@ foreach ($required in @(
 if (Test-Path $etCategoriesZip) { Remove-Item $etCategoriesZip -Force }
 Compress-Archive -Path $etCategoriesDir -DestinationPath $etCategoriesZip -Force
 
-Copy-Item $suricataMsi (Join-Path $payloadDir 'Suricata-8.0.7-1-64bit.msi')
+Copy-Item $suricataMsi (Join-Path $payloadDir 'Suricata-8.0.9-1-64bit.msi')
 Copy-Item $suricataOffer (Join-Path $payloadDir 'SURICATA-SOURCE-OFFER.txt')
 Copy-Item (Join-Path $etDir 'emerging.rules.zip') (Join-Path $payloadDir 'emerging.rules.zip')
 Copy-Item (Join-Path $etDir 'standard.rules') (Join-Path $payloadDir 'standard.rules')

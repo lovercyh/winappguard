@@ -13,6 +13,7 @@
     current_events / phishing
   - 不含 phishing
 - `all.rules`：全量合并，剔除 Suricata 8 不支持的 `file.magic` 规则。
+- `tools/et-open/false-positive-exclusions.tsv`：经人工批准的误报 SID 清单；这些 SID 不进入标准档、分类文件和全量档，原始规则包保持不变。
 
 许可证：
 

@@ -51,7 +51,7 @@ public static class ThreatFoxIocStore
 
     private static readonly object Gate = new();
 
-    private static Dictionary<uint, Entry> _ip = new();
+    private static Dictionary<ulong, Entry> _ip = new();
     private static Dictionary<string, Entry> _domain = new(StringComparer.OrdinalIgnoreCase);
     private static Dictionary<string, Entry> _hash = new(StringComparer.Ordinal);
     private static List<string> _malware = new() { "Unknown" };
@@ -104,7 +104,7 @@ public static class ThreatFoxIocStore
                 return false;
             }
 
-            var ip = new Dictionary<uint, Entry>(45_000);
+            var ip = new Dictionary<ulong, Entry>(65_000);
             var domain = new Dictionary<string, Entry>(45_000, StringComparer.OrdinalIgnoreCase);
             var hash = new Dictionary<string, Entry>(75_000, StringComparer.Ordinal);
             var malware = new List<string> { "Unknown" };
@@ -165,9 +165,9 @@ public static class ThreatFoxIocStore
                 switch (type)
                 {
                     case "ip:port":
-                        if (TryParseIp(value, out var address))
+                        if (TryParseIpEndpoint(value, out var address, out var port))
                         {
-                            Upsert(ip, address, entry);
+                            Upsert(ip, IpEndpointKey(address, port), entry);
                         }
 
                         break;
@@ -187,12 +187,9 @@ public static class ThreatFoxIocStore
                     {
                         if (Uri.TryCreate(value, UriKind.Absolute, out var uri))
                         {
-                            if (IPAddress.TryParse(uri.Host, out var hostIp)
-                                && hostIp.AddressFamily == AddressFamily.InterNetwork)
-                            {
-                                Upsert(ip, ToUInt(hostIp), entry);
-                            }
-                            else
+                            // URL 中的裸 IP 没有端口/协议上下文，不进入本地 IP 索引，
+                            // 避免纯 IP 误报；域名仍进入域名索引。
+                            if (!IPAddress.TryParse(uri.Host, out _))
                             {
                                 var name = NormalizeDomain(uri.Host);
                                 if (name.Length > 0 && !IsAllowlisted(name))
@@ -265,7 +262,7 @@ public static class ThreatFoxIocStore
     {
         lock (Gate)
         {
-            _ip = new Dictionary<uint, Entry>();
+            _ip = new Dictionary<ulong, Entry>();
             _domain = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
             _hash = new Dictionary<string, Entry>(StringComparer.Ordinal);
             _loaded = false;
@@ -286,12 +283,13 @@ public static class ThreatFoxIocStore
         }
 
         if (!IPAddress.TryParse(flow.RemoteAddress, out var address)
-            || address.AddressFamily != AddressFamily.InterNetwork)
+            || address.AddressFamily != AddressFamily.InterNetwork
+            || flow.RemotePort <= 0)
         {
             return;
         }
 
-        var key = ToUInt(address);
+        var key = IpEndpointKey(ToUInt(address), flow.RemotePort);
 
         lock (Gate)
         {
@@ -552,9 +550,10 @@ public static class ThreatFoxIocStore
         map[key] = entry;
     }
 
-    private static bool TryParseIp(string value, out uint address)
+    private static bool TryParseIpEndpoint(string value, out uint address, out ushort port)
     {
         address = 0;
+        port = 0;
 
         var text = value.Trim();
 
@@ -564,47 +563,61 @@ public static class ThreatFoxIocStore
         }
 
         string host;
+        string portText;
 
         if (text[0] == '[')
         {
             var end = text.IndexOf(']');
 
-            if (end <= 1)
+            if (end <= 1 || end + 2 >= text.Length || text[end + 1] != ':')
             {
                 return false;
             }
 
             host = text[1..end];
+            portText = text[(end + 2)..];
         }
         else
         {
             var colon = text.LastIndexOf(':');
 
-            if (colon > 0 && text.IndexOf(':') == colon)
+            if (colon <= 0 || text.IndexOf(':') != colon)
             {
-                host = text[..colon];
-            }
-            else if (colon < 0)
-            {
-                host = text;
-            }
-            else
-            {
-                // 多个冒号：按不带端口的 IPv6 处理，IPv4 索引不收录。
                 return false;
             }
+
+            host = text[..colon];
+            portText = text[(colon + 1)..];
         }
 
-        if (!IPAddress.TryParse(host, out var ip)
-            || ip.AddressFamily != AddressFamily.InterNetwork)
+        if (!ushort.TryParse(portText, NumberStyles.Integer, CultureInfo.InvariantCulture, out port)
+            || port == 0)
         {
             return false;
         }
 
+        if (!IPAddress.TryParse(host, out var ip)
+            || ip.AddressFamily != AddressFamily.InterNetwork
+            || !IsPublicUnicast(ip))
+        {
+            port = 0;
+            return false;
+        }
+
+        address = ToUInt(ip);
+        return true;
+    }
+
+    private static ulong IpEndpointKey(uint address, ushort port)
+        => ((ulong)address << 16) | port;
+
+    private static bool IsPublicUnicast(IPAddress ip)
+    {
         var bytes = ip.GetAddressBytes();
 
-        // 私网、环回、链路本地、组播不参与匹配。
+        // 私网、环回、链路本地、组播、CGNAT（100.64.0.0/10）不参与匹配。
         if (bytes[0] is 0 or 10 or 127
+            || (bytes[0] == 100 && bytes[1] is >= 64 and <= 127)
             || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
             || (bytes[0] == 192 && bytes[1] == 168)
             || (bytes[0] == 169 && bytes[1] == 254)
@@ -613,7 +626,6 @@ public static class ThreatFoxIocStore
             return false;
         }
 
-        address = ToUInt(ip);
         return true;
     }
 

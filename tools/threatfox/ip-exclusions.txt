@@ -1,0 +1,10 @@
+# WinAppGuard ThreatFox IP dataset exclusions (approved 2026-12-30)
+# Shared/reserved addresses do not identify a single malicious service and
+# must not be matched by a port-less IP dataset rule.
+# ip<TAB>reason
+100.103.33.87	CGNAT_SHARED_ADDRESS_SPACE
+100.110.56.1	CGNAT_SHARED_ADDRESS_SPACE
+100.71.141.100	CGNAT_SHARED_ADDRESS_SPACE
+100.75.200.41	CGNAT_SHARED_ADDRESS_SPACE
+100.82.195.65	CGNAT_SHARED_ADDRESS_SPACE
+172.67.207.16	CLOUDFLARE_SHARED_ANYCAST

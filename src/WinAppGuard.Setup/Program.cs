@@ -2167,15 +2167,28 @@ internal static class Program
     {
         var localDirectory = Path.Combine(InstallDirectory, "suricata");
         var localExecutable = Path.Combine(localDirectory, "suricata.exe");
+        var installedVersion = ReadSuricataVersion(localExecutable);
+        var targetVersion = Version.TryParse(EmbeddedPayload.SuricataVersion, out var parsedTarget)
+            ? parsedTarget
+            : null;
 
-        if (File.Exists(localExecutable))
+        if (installedVersion is not null
+            && targetVersion is not null
+            && installedVersion >= targetVersion)
         {
             Bilingual.Say(
-                $"已检测到随 WinAppGuard 安装的 Suricata：{localExecutable}",
-                $"Bundled Suricata already present: {localExecutable}");
+                $"已检测到随 WinAppGuard 安装的 Suricata {installedVersion}：{localExecutable}",
+                $"Bundled Suricata {installedVersion} already present: {localExecutable}");
             StopSuricataServiceIfPresent();
             DisableSuricataServiceAutoStart();
             return;
+        }
+
+        if (installedVersion is not null)
+        {
+            Bilingual.Say(
+                $"检测到 Suricata {installedVersion}，将升级到 {EmbeddedPayload.SuricataVersion}…",
+                $"Installed Suricata {installedVersion}; upgrading to {EmbeddedPayload.SuricataVersion}…");
         }
 
         if (!File.Exists(payload.SuricataMsi))
@@ -2248,6 +2261,13 @@ internal static class Program
             }
 
             var sourceDirectory = Path.GetDirectoryName(extracted)!;
+            StopSuricataServiceIfPresent();
+
+            if (Directory.Exists(localDirectory))
+            {
+                Directory.Delete(localDirectory, recursive: true);
+            }
+
             CopyDirectory(sourceDirectory, localDirectory);
 
             if (!File.Exists(localExecutable))
@@ -2258,12 +2278,11 @@ internal static class Program
                 return;
             }
 
-            StopSuricataServiceIfPresent();
             DisableSuricataServiceAutoStart();
 
             Bilingual.Say(
-                "Suricata 已安装到 WinAppGuard 目录。",
-                "Suricata was installed into the WinAppGuard folder.");
+                $"Suricata {EmbeddedPayload.SuricataVersion} 已安装到 WinAppGuard 目录。",
+                $"Suricata {EmbeddedPayload.SuricataVersion} was installed into the WinAppGuard folder.");
         }
         catch (Exception ex)
         {
@@ -2284,6 +2303,34 @@ internal static class Program
             {
                 // 临时目录删除失败不影响安装。
             }
+        }
+    }
+
+    private static Version? ReadSuricataVersion(string executablePath)
+    {
+        if (!File.Exists(executablePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(executablePath);
+            var text = !string.IsNullOrWhiteSpace(info.ProductVersion)
+                ? info.ProductVersion
+                : info.FileVersion;
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            var match = System.Text.RegularExpressions.Regex.Match(text, @"(\d+)\.(\d+)\.(\d+)");
+            return match.Success ? Version.Parse(match.Value) : null;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

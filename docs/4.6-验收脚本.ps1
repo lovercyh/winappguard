@@ -1,7 +1,7 @@
-﻿# 4.6 自动验收：数字签名检查（离线不再整批卡住）
+# 4.6 自动验收：数字签名检查（离线不再整批卡住）
 #
 # 用法（管理员 PowerShell，项目根目录）：
-#   powershell -ExecutionPolicy Bypass -File .\docs\4.6-验收脚本.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\docs\4.6-验收脚本.ps1
 #
 # 重点验证：
 #   - 单个文件检查失败/超时只影响自己；

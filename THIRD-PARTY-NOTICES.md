@@ -3,11 +3,11 @@
 WinAppGuard 5.0 整体按 **GNU General Public License v2.0** 发布，见根目录 `LICENSE`。
 以下组件仍适用其自身许可证；它们不因项目整体改为 GPL-2.0 而被重新许可。
 
-## Suricata 8.0.7
+## Suricata 8.0.9
 
 - 项目：https://github.com/OISF/suricata
 - 许可证：GPL-2.0
-- 随包文件：`Suricata-8.0.7-1-64bit.msi`（未修改的官方 Windows 安装包）
+- 随包文件：`Suricata-8.0.9-1-64bit.msi`（未修改的官方 Windows 安装包）
 - 源码获取：见 `SURICATA-SOURCE-OFFER.txt`
 
 ## ET Open（Emerging Threats Open）
@@ -23,9 +23,9 @@ WinAppGuard 5.0 整体按 **GNU General Public License v2.0** 发布，见根目
 ## ThreatFox（abuse.ch）
 
 - 项目：https://threatfox.abuse.ch/
-- 快照日期：2026-11-28
-- 随包文件：`threatfox/full.csv`（IOC 全量 CSV）、`threatfox/threatfox_suricata.rules`（Suricata 规则）
-- 用途：本地 IOC 匹配（只告警、不阻断）与可选的 Suricata 规则
+- 快照日期：2026-12-30
+- 随包文件：`threatfox/full.csv`（IOC 全量 CSV）、`third_party/threatfox/`（过滤后的 IP/域名数据集与 notice）
+- 用途：本地 IOC 匹配（只告警、不阻断）与 Suricata 域名 dataset 规则（不含纯 IP 规则）
 - 条款：
   - https://threatfox.abuse.ch/faq/#tos
   - https://abuse.ch/terms-of-use/

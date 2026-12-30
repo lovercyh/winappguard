@@ -10,14 +10,16 @@ third_party/ioc-hashes/manifest.json
 ## 用法
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\ioc-hashes\generate.ps1 `
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\ioc-hashes\generate.ps1 `
     -ThreatFox threatfox\full.csv `
     -GenRepo C:\path\to\gendigitalinc-ioc `
+    -GenCommitId <commit> `
     -Output third_party\ioc-hashes
 ```
 
 - `-ThreatFox`：ThreatFox 全量 CSV（默认 `threatfox/full.csv`）。
-- `-GenRepo`：可选的 Gen Threat Labs 仓库 checkout；只读取 `samples.sha256`，不读取样本/源码/二进制。
+- `-GenRepo`：可选的 Gen Threat Labs 只读目录；只读取 `samples.sha256`，不读取样本/源码/二进制。
+- `-GenCommitId`：可选；当 `-GenRepo` 不是 git checkout（例如只下载了 `samples.sha256` 文件）时手动指定来源 commit。
 - `-MinConfidence`：默认 50。
 - 输出为 gzip TSV，列为：
   `sha256  source  family  threat_type  confidence  reference`
@@ -27,9 +29,9 @@ powershell -ExecutionPolicy Bypass -File .\tools\ioc-hashes\generate.ps1 `
 
 | 来源 | SHA256 |
 |---|---:|
-| ThreatFox | 51,027 |
+| ThreatFox | 65,029 |
 | Gen Threat Labs | 3,530 |
-| 合计 | 54,557 |
+| 合计 | 68,559 |
 
 ## 许可
 

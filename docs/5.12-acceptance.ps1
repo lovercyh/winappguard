@@ -6,10 +6,10 @@
     It does NOT change rules, install/uninstall the service, or stop the service.
 
     Usage (administrator PowerShell is better; S8/Npcap checks need admin):
-        powershell -ExecutionPolicy Bypass -File .\5.12-acceptance.ps1
+        pwsh -NoProfile -ExecutionPolicy Bypass -File .\5.12-acceptance.ps1
 
     If WinAppGuard.SelfCheck.exe is not next to this script:
-        powershell -ExecutionPolicy Bypass -File .\5.12-acceptance.ps1 `
+        pwsh -NoProfile -ExecutionPolicy Bypass -File .\5.12-acceptance.ps1 `
             -SelfCheckPath "C:\path\to\WinAppGuard.SelfCheck.exe"
 
     Optional:

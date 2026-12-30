@@ -110,6 +110,8 @@ public sealed class ThreatFoxIocStoreTests
                 "\"2026-11-28 13:05:03\", \"1005\", \"198.51.100.7:80\", \"ip:port\", \"botnet_cc\", \"win.mirai\", \"None\", \"Mirai\", \"\", \"50\", \"True\", \"None\", \"mirai\", \"1\", \"anonymous\"",
                 "\"2026-11-28 13:05:02\", \"1006\", \"update.microsoft.com\", \"domain\", \"botnet_cc\", \"win.fake\", \"None\", \"Fake\", \"\", \"100\", \"True\", \"None\", \"fake\", \"1\", \"anonymous\"",
                 "\"2026-11-28 13:05:01\", \"1007\", \"https://github.com/attacker/repo\", \"url\", \"botnet_cc\", \"unknown\", \"None\", \"Unknown malware\", \"\", \"100\", \"False\", \"None\", \"c2\", \"0\", \"tester\"",
+                "\"2026-11-28 13:05:00\", \"1008\", \"http://45.33.32.156/payload\", \"url\", \"payload_delivery\", \"win.test\", \"None\", \"Test\", \"\", \"100\", \"True\", \"None\", \"test\", \"1\", \"tester\"",
+                "\"2026-11-28 13:04:59\", \"1009\", \"100.64.1.1:443\", \"ip:port\", \"botnet_cc\", \"win.test\", \"None\", \"Test\", \"\", \"100\", \"True\", \"None\", \"test\", \"1\", \"tester\"",
                 string.Empty,
             }));
 
@@ -119,7 +121,7 @@ public sealed class ThreatFoxIocStoreTests
             Assert.True(snapshot.Loaded);
             Assert.Equal(75, snapshot.MinConfidence);
             Assert.Equal(new DateTime(2026, 11, 28, 13, 5, 7, DateTimeKind.Utc), snapshot.SourceUtc);
-            Assert.Equal(1, snapshot.IpCount);      // 203.0.113.10 only; 198.51.100.7 is 50%
+            Assert.Equal(1, snapshot.IpCount);      // 203.0.113.10 only; 198.51.100.7 is 50%, URL bare IP/CGNAT skipped
             Assert.Equal(2, snapshot.DomainCount);  // evil.example.com + cdn.evil.example.com (url); github.com url host skipped
             Assert.Equal(1, snapshot.HashCount);    // allowlisted domain dropped
 
@@ -162,6 +164,11 @@ public sealed class ThreatFoxIocStoreTests
                 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
             Assert.False(ThreatFoxIocStore.ContainsHash(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+
+            // ip:port 必须同时匹配 IP 和端口；端口不同不能命中。
+            ThreatFoxIocStore.ObserveFlow(new NetworkFlowObservation(
+                now, 4242, "TCP", "203.0.113.10", 443, true, true, 0));
+            Assert.Empty(ThreatFoxIocStore.Drain());
 
             // 同一 PID + 目标有冷却，重复观测不会重复上报。
             ThreatFoxIocStore.ObserveFlow(new NetworkFlowObservation(

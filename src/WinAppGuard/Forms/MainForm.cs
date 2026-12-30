@@ -1282,6 +1282,7 @@ public partial class MainForm : Form
             {
                 // 服务不可用：规则页只读（3.0-b 起唯一写入路径是服务）。
                 _serviceAvailable = false;
+                _activePolicyId = null;
                 LocalLog.Warning(LocalLog.Pick($"读取规则失败（服务不可用）：{error ?? response?.Error}", "Failed to read rules (service unavailable)."));
 
                 // 3.0-c：服务每次写入后都会留一份权威副本（rules.json）。
@@ -1313,6 +1314,7 @@ public partial class MainForm : Form
             else
             {
                 _serviceAvailable = true;
+                _activePolicyId = response.ActivePolicyId;
                 _appGuardRules = response.Rules.Select(ToRuleItem).ToList();
                 ApplyRuleHitStats(_appGuardRules);
 
@@ -1388,6 +1390,11 @@ public partial class MainForm : Form
 
             UpdateRulesActionState();
             UpdateWhitelistActionState();
+
+            if (!fromSnapshot)
+            {
+                ApplyPolicyReadOnlyUi();
+            }
         }
         catch (Exception ex)
         {
@@ -2450,6 +2457,12 @@ public partial class MainForm : Form
             return;
         }
 
+        if (!string.IsNullOrEmpty(_activePolicyId))
+        {
+            ApplyPolicyReadOnlyUi();
+            return;
+        }
+
         var rule = GetConfirmedWhitelistRule();
 
         _whitelistRemoveButton.Enabled = rule is not null;
@@ -3246,6 +3259,12 @@ public partial class MainForm : Form
             _rulesGroupButton.Enabled = false;
             _rulesDeleteAllButton.Enabled = false;
             _rulesHintLabel.Text = Localizer.T("服务未运行：规则只读");
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_activePolicyId))
+        {
+            ApplyPolicyReadOnlyUi();
             return;
         }
 

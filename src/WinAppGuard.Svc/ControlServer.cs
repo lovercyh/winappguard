@@ -119,6 +119,9 @@ internal sealed class ControlServer : IDisposable
         // 迁移会删除并重建过滤器，所以放在管道启动之前，避免客户端并发写入。
         Rules.MigrateDaclIfNeeded(_protectedMode?.OwnerSid);
 
+        // 6.7.1：先对账上次未完成的策略操作 / 策略状态与 WFP 的漂移，再让篡改防护介入。
+        Rules.ReconcilePolicyState();
+
         // 迁移失败或过滤器在停机期间被删除时，启动阶段就按快照补回，
         // 不等 15 秒后的定时器。
         Rules.CheckTamper();

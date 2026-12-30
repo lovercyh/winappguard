@@ -19,6 +19,12 @@ public static class ServicePaths
     /// <summary>规则的权威副本（服务每次写入后更新；界面离线时读它）。</summary>
     public static string RulesSnapshotFile => Path.Combine(DataDirectory, "rules.json");
 
+    /// <summary>6.7.1：策略启用前的完整规则库基线（与 history.db 双写，带校验和）。</summary>
+    public static string PolicyBaselineFile => Path.Combine(DataDirectory, "policy-base.json");
+
+    /// <summary>6.7.1：策略操作日志，用于服务启动时对账上次未完成的激活/停用。</summary>
+    public static string PolicyPendingFile => Path.Combine(DataDirectory, "policy-pending.json");
+
     /// <summary>审计记录目录（3.0-c 起由服务写入）。</summary>
     public static string AuditDirectory => Path.Combine(DataDirectory, "audit");
 

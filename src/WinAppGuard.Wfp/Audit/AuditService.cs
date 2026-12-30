@@ -29,8 +29,8 @@ internal sealed class AuditService : IDisposable
     /// <summary>本工具自己的过滤器 ID。null 表示还没成功加载过（此时不记录任何拦截事件）。</summary>
     private HashSet<ulong>? _ourFilterIds;
 
-    /// <summary>6.7.0：过滤器 ID → 规则名，用于拦截事件归因。</summary>
-    private Dictionary<ulong, string>? _filterIdToRuleName;
+    /// <summary>6.7.0：过滤器 ID → 规则名 / 方向，用于拦截事件归因。</summary>
+    private Dictionary<ulong, RuleEngine.FilterAttribution>? _filterAttribution;
 
     private CancellationTokenSource? _cancellation;
     private Thread? _thread;
@@ -266,6 +266,7 @@ internal sealed class AuditService : IDisposable
             //   CLASSIFY_DROP 是全局事件，Windows 防火墙和其它安全软件触发的也会进来；
             //   不过滤的话，就会出现"规则页一条都没有，审计里却一堆拦截"。
             string ruleName;
+            string direction;
 
             lock (_filterIdGate)
             {
@@ -274,10 +275,17 @@ internal sealed class AuditService : IDisposable
                     return;
                 }
 
-                ruleName = _filterIdToRuleName is not null
-                           && _filterIdToRuleName.TryGetValue(drop.FilterId, out var mapped)
-                    ? mapped
-                    : string.Empty;
+                if (_filterAttribution is not null
+                    && _filterAttribution.TryGetValue(drop.FilterId, out var mapped))
+                {
+                    ruleName = mapped.RuleName;
+                    direction = mapped.Direction;
+                }
+                else
+                {
+                    ruleName = string.Empty;
+                    direction = string.Empty;
+                }
             }
 
             var (domain, _) = _domains.Resolve(drop.RemoteAddress, DateTime.UtcNow);
@@ -296,6 +304,7 @@ internal sealed class AuditService : IDisposable
                 Protocol = drop.Protocol,
                 FilterId = drop.FilterId,
                 RuleName = ruleName,
+                Direction = direction,
                 Domain = domain,
             });
         }
@@ -313,13 +322,18 @@ internal sealed class AuditService : IDisposable
     {
         try
         {
-            var map = RuleEngine.GetFilterIdToRuleName();
-            var ids = new HashSet<ulong>(map.Keys);
+            // 6.7.1：必须是“所有自有过滤器”与“有规则名的过滤器”的并集。
+            // 严格模式 stop-all、反扫描临时封禁没有规则名，但也必须记录拦截事件。
+            var attribution = RuleEngine.GetFilterAttribution();
+            var namedIds = attribution
+                .Where(pair => !string.IsNullOrWhiteSpace(pair.Value.RuleName))
+                .Select(pair => pair.Key);
+            var ids = AuditFilterSet.Union(RuleEngine.GetOurFilterIds(), namedIds);
 
             lock (_filterIdGate)
             {
                 _ourFilterIds = ids;
-                _filterIdToRuleName = map;
+                _filterAttribution = attribution;
             }
         }
         catch (Exception ex)

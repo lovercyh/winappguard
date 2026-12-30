@@ -59,6 +59,10 @@ internal sealed record AuditEvent
     [JsonPropertyName("rn")]
     public string RuleName { get; init; } = string.Empty;
 
+    /// <summary>6.7.1：连接方向（inbound / outbound）；旧记录为空。</summary>
+    [JsonPropertyName("dir")]
+    public string Direction { get; init; } = string.Empty;
+
     /// <summary>
     /// 域名（**推测**）。为空表示没有可用的解析记录；
     /// 多个候选用 <c> / </c> 连接，并在界面上标注"不唯一"。

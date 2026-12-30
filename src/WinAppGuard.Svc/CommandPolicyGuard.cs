@@ -31,6 +31,13 @@ internal static class CommandPolicyGuard
 
         switch (policy)
         {
+            case CommandPolicy.Write when !elevated && IsPolicyPreview(request):
+                // 6.7.1：策略激活/停用的“不带 PolicyConfirm 的预览”只读、无副作用，允许非管理员查看。
+                ServiceLog.Operation(
+                    "WAG-AUTH-004",
+                    $"Policy preview without elevation: command={request.Command} (pid={clientPid}).");
+                break;
+
             case CommandPolicy.Write when !elevated:
                 ServiceLog.Warning(
                     "WAG-AUTH-005",
@@ -71,4 +78,9 @@ internal static class CommandPolicyGuard
 
         return null;
     }
+
+    private static bool IsPolicyPreview(ServiceRequest request)
+        => !request.PolicyConfirm
+           && (string.Equals(request.Command, ServiceProtocol.Commands.PolicyActivate, StringComparison.Ordinal)
+               || string.Equals(request.Command, ServiceProtocol.Commands.PolicyDeactivate, StringComparison.Ordinal));
 }

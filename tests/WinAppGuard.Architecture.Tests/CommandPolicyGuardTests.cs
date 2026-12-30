@@ -85,6 +85,47 @@ public sealed class CommandPolicyGuardTests
         Assert.Null(CommandPolicyGuard.Check(request, elevated: false, clientPid: 1));
     }
 
+    [Fact]
+    public void PolicyPreviewWithoutElevationIsAllowedButConfirmRequiresElevation()
+    {
+        var preview = CommandPolicyGuard.Check(
+            new ServiceRequest
+            {
+                Id = "1",
+                Command = ServiceProtocol.Commands.PolicyActivate,
+                PolicyConfirm = false,
+            },
+            elevated: false,
+            clientPid: 1);
+
+        Assert.Null(preview);
+
+        var deactivatePreview = CommandPolicyGuard.Check(
+            new ServiceRequest
+            {
+                Id = "3",
+                Command = ServiceProtocol.Commands.PolicyDeactivate,
+                PolicyConfirm = false,
+            },
+            elevated: false,
+            clientPid: 1);
+
+        Assert.Null(deactivatePreview);
+
+        var confirm = CommandPolicyGuard.Check(
+            new ServiceRequest
+            {
+                Id = "2",
+                Command = ServiceProtocol.Commands.PolicyActivate,
+                PolicyConfirm = true,
+            },
+            elevated: false,
+            clientPid: 1);
+
+        Assert.NotNull(confirm);
+        Assert.False(confirm!.Ok);
+    }
+
     private static ResponsePayload? Check(string command, bool elevated)
         => CommandPolicyGuard.Check(
             new ServiceRequest { Id = "1", Command = command },

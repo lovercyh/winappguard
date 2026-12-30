@@ -7,7 +7,7 @@ public sealed class RuleHitStatDto
 
     public string Action { get; set; } = "block";
 
-    public int HitCount { get; set; }
+    public long HitCount { get; set; }
 
     public DateTime? FirstHitUtc { get; set; }
 
@@ -30,6 +30,9 @@ public sealed class RecentBlockDto
     public int RemotePort { get; set; }
 
     public int Protocol { get; set; }
+
+    /// <summary>6.7.1：inbound / outbound；旧记录可能为空。</summary>
+    public string Direction { get; set; } = string.Empty;
 
     public string RuleName { get; set; } = string.Empty;
 }

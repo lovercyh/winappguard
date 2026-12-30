@@ -1,4 +1,5 @@
 using WinAppGuard.Core.Wfp;
+using WinAppGuard.Interop;
 using WinAppGuard.Models;
 
 namespace WinAppGuard.Core;
@@ -182,6 +183,30 @@ internal static class RuleEngine
     }
 
     /// <summary>
+    /// 6.7.1：只删除规则库（程序规则 + IP 规则）对应的过滤器。
+    /// 不碰严格模式、反扫描临时封禁等非规则过滤器。
+    /// </summary>
+    internal static int DeleteAllManagedRules()
+    {
+        using var engine = OpenEngine();
+
+        var rules = WfpRuleStore.List(engine);
+        var ipRules = WfpRuleStore.ListIpRules(engine);
+
+        foreach (var rule in rules)
+        {
+            WfpRuleStore.Remove(engine, rule);
+        }
+
+        foreach (var rule in ipRules)
+        {
+            WfpRuleStore.RemoveIp(engine, rule);
+        }
+
+        return rules.Count + ipRules.Count;
+    }
+
+    /// <summary>
     /// 删掉所有已到期的规则，返回被删掉的（规则名 + 目标程序）。
     ///
     /// 语义与 1.x 完全一致：只有"限期"和"下次重启"两类会到期，永久规则永远不动。
@@ -215,9 +240,16 @@ internal static class RuleEngine
     /// 审计里的"拦截"事件带的是 WFP 的 **filterId**（不是规则名）。
     /// 一条规则在 V4/V6 各有一条过滤器，两个 ID 都映射到同一个规则名。
     /// </summary>
-    internal static Dictionary<ulong, string> GetFilterIdToRuleName()
+    internal readonly record struct FilterAttribution(string RuleName, string Direction);
+
+    /// <summary>
+    /// 6.7.1：过滤器 ID → 归因信息（规则名 + 方向）。
+    /// 没有规则名的过滤器（严格模式阻止全部、反扫描临时封禁等）也会返回，
+    /// RuleName 为空字符串，方向按所在 WFP 层判断。
+    /// </summary>
+    internal static Dictionary<ulong, FilterAttribution> GetFilterAttribution()
     {
-        var map = new Dictionary<ulong, string>();
+        var map = new Dictionary<ulong, FilterAttribution>();
 
         using var engine = OpenEngine();
 
@@ -228,13 +260,45 @@ internal static class RuleEngine
                 continue;
             }
 
+            var name = string.Empty;
+
             if (WfpRule.TryParse(filter.Description, out var rule))
             {
-                map[filter.FilterId] = rule.DisplayName;
+                name = rule.DisplayName;
             }
             else if (WfpIpRule.TryParse(filter.Description, out var ipRule))
             {
-                map[filter.FilterId] = ipRule.DisplayName;
+                name = ipRule.DisplayName;
+            }
+
+            map[filter.FilterId] = new FilterAttribution(name, DirectionForLayer(filter.LayerKey));
+        }
+
+        return map;
+    }
+
+    internal static string DirectionForLayer(Guid layerKey)
+    {
+        if (layerKey == WfpNativeMethods.LayerAleAuthConnectV4
+            || layerKey == WfpNativeMethods.LayerAleAuthConnectV6
+            || layerKey == WfpNativeMethods.LayerOutboundTransportV4
+            || layerKey == WfpNativeMethods.LayerOutboundTransportV6)
+        {
+            return "outbound";
+        }
+
+        return "inbound";
+    }
+
+    internal static Dictionary<ulong, string> GetFilterIdToRuleName()
+    {
+        var map = new Dictionary<ulong, string>();
+
+        foreach (var pair in GetFilterAttribution())
+        {
+            if (!string.IsNullOrWhiteSpace(pair.Value.RuleName))
+            {
+                map[pair.Key] = pair.Value.RuleName;
             }
         }
 

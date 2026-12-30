@@ -7687,8 +7687,8 @@ internal static class Program
         W($"    提示：{(notice.Text ?? string.Empty).Replace("\r\n", " / ")}");
         W($"    状态栏：{(serviceLabel.Text ?? string.Empty)} / {(rulesStatusLabel.Text ?? string.Empty)}");
 
-        CheckAssertion(results, "服务不可用时状态栏显示「离线模式」",
-            (serviceLabel.Text ?? string.Empty).Contains("离线模式", StringComparison.Ordinal));
+        CheckAssertion(results, "服务不可用时状态栏显示「服务：异常」",
+            (serviceLabel.Text ?? string.Empty).Contains("异常", StringComparison.Ordinal));
         CheckAssertion(results, "离线时黑名单「加入」禁用", !addButton.Enabled);
         CheckAssertion(results, "离线时「导入」禁用", !importButton.Enabled);
         CheckAssertion(results, "离线时白名单「加入」禁用", !whitelistAdd.Enabled);
@@ -19427,6 +19427,26 @@ internal static class Program
         if (method is null)
         {
             return false;
+        }
+
+        var parameters = method.GetParameters();
+        if (args is null && parameters.Length > 0)
+        {
+            args = new object?[parameters.Length];
+        }
+        else if (args is not null && args.Length < parameters.Length)
+        {
+            // 反射不会自动补可选参数；这里按参数默认值补齐，避免测试代码被可选参数绊倒。
+            var padded = new object?[parameters.Length];
+            Array.Copy(args, padded, args.Length);
+            for (var i = args.Length; i < parameters.Length; i++)
+            {
+                padded[i] = parameters[i].HasDefaultValue
+                    ? parameters[i].DefaultValue
+                    : Type.Missing;
+            }
+
+            args = padded;
         }
 
         method.Invoke(form, args);

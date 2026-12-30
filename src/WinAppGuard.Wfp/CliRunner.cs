@@ -37,6 +37,9 @@ internal static class CliRunner
     internal const int ExitNotAdmin = 3;
     internal const int ExitNotFound = 4;
 
+    /// <summary>6.7.1：--diagnose 专用退出码：诊断确认被规则/严格模式/临时阻止/策略停用拦截。</summary>
+    internal const int ExitDiagnoseBlocked = 10;
+
     /// <summary>当前程序版本（不带 +commit）。</summary>
     internal static string VersionText => BuildVersionText();
 
@@ -2326,6 +2329,7 @@ internal static class CliRunner
             Command = ServiceProtocol.Commands.QueryDiagnose,
             DiagnoseProgramPath = options.ProgramPath,
             DiagnoseProcessId = options.Pid ?? 0,
+            Language = Localizer.IsEnglish ? "en" : "zh",
         };
 
         var view = QuerySmart(request, out var error);
@@ -2345,7 +2349,7 @@ internal static class CliRunner
         else if (!options.Quiet)
         {
             Console.WriteLine(Localizer.IsEnglish
-                ? $"Verdict: {report.Verdict}"
+                ? $"Verdict: {VerdictText(report.Verdict)}"
                 : $"结论：{VerdictText(report.Verdict)}");
             Console.WriteLine(report.Summary);
             foreach (var check in report.Checks)
@@ -2360,7 +2364,7 @@ internal static class CliRunner
 
         return report.Verdict is "blocked_by_rule" or "blocked_by_strict_mode"
             or "blocked_by_temporary_block" or "rule_disabled_by_policy"
-            ? 10
+            ? ExitDiagnoseBlocked
             : ExitOk;
     }
 
@@ -2381,7 +2385,7 @@ internal static class CliRunner
         var view = QuerySmart(new ServiceRequest
         {
             Command = ServiceProtocol.Commands.QueryRuleStats,
-            QueryLimit = options.Limit,
+            QueryLimit = options.LimitSpecified ? options.Limit : 0,
         }, out var error);
 
         if (view is null)
@@ -2416,7 +2420,7 @@ internal static class CliRunner
         var view = QuerySmart(new ServiceRequest
         {
             Command = ServiceProtocol.Commands.QueryRecentBlocks,
-            QueryLimit = options.Limit,
+            QueryLimit = options.LimitSpecified ? options.Limit : 0,
         }, out var error);
 
         if (view is null)
@@ -2548,15 +2552,42 @@ internal static class CliRunner
                     ExitNotFound);
             }
 
+            // 6.7.1：预览必须走服务端，才能看到严格模式 / 基线损坏等阻塞原因。
+            var previewResponse = ServiceClient.TryRequest(new ServiceRequest
+            {
+                Command = ServiceProtocol.Commands.PolicyActivate,
+                PolicyName = policy.Id,
+                PolicyConfirm = false,
+            }, TimeSpan.FromSeconds(15), out var previewError);
+
+            if (previewResponse is not { Ok: true } || previewResponse is not QueryView previewView)
+            {
+                return Fail(options, "POLICY_PREVIEW_FAILED",
+                    Localizer.IsEnglish
+                        ? $"Failed to preview policy activation: {previewResponse?.Error ?? previewError}"
+                        : $"预览策略切换失败：{previewResponse?.Error ?? previewError}",
+                    ExitFailed);
+            }
+
+            var preview = previewView.PolicyPreview;
+
             if (IsJson(options))
             {
-                CliJson.WriteSuccess(new { policy = policy.Name, ruleCount = policy.RuleNames.Count, confirmed = false }, VersionText);
+                CliJson.WriteSuccess(new { policy = policy.Name, confirmed = false, preview }, VersionText);
             }
             else
             {
+                var active = preview?.ActiveRuleNames.Count ?? policy.RuleNames.Count;
                 Console.WriteLine(Localizer.IsEnglish
-                    ? $"Policy '{policy.Name}' has {policy.RuleNames.Count} selected rule(s). Add --yes to activate."
-                    : $"策略「{policy.Name}」包含 {policy.RuleNames.Count} 条规则，确认切换请加 --yes。");
+                    ? $"Policy '{policy.Name}': {active} active rule(s), {preview?.InactiveRuleNames.Count ?? 0} inactive, {preview?.MissingRuleNames.Count ?? 0} missing. Add --yes to activate."
+                    : $"策略「{policy.Name}」：生效规则 {active} 条，停用 {preview?.InactiveRuleNames.Count ?? 0} 条，缺失 {preview?.MissingRuleNames.Count ?? 0} 条。确认切换请加 --yes。");
+
+                if (!string.IsNullOrWhiteSpace(preview?.BlockedReason))
+                {
+                    Console.WriteLine(Localizer.IsEnglish
+                        ? $"Blocked: {preview.BlockedReason}"
+                        : $"当前不能启用：{preview.BlockedReason}");
+                }
             }
             return ExitOk;
         }
@@ -2598,18 +2629,55 @@ internal static class CliRunner
     {
         if (!options.Confirmed)
         {
+            // 与 --policy-activate 对齐：预览走服务端且返回 0，只有真正失败才非 0。
+            var previewResponse = ServiceClient.TryRequest(new ServiceRequest
+            {
+                Command = ServiceProtocol.Commands.PolicyDeactivate,
+                PolicyConfirm = false,
+            }, TimeSpan.FromSeconds(15), out var previewError);
+
+            if (previewResponse is not { Ok: true } || previewResponse is not QueryView previewView)
+            {
+                return Fail(options, "POLICY_PREVIEW_FAILED",
+                    Localizer.IsEnglish
+                        ? $"Failed to preview policy deactivation: {previewResponse?.Error ?? previewError}"
+                        : $"预览停用策略失败：{previewResponse?.Error ?? previewError}",
+                    ExitFailed);
+            }
+
             if (IsJson(options))
             {
-                CliJson.WriteError("CONFIRMATION_REQUIRED",
-                    Localizer.IsEnglish ? "Add --yes to deactivate the current policy." : "停用当前策略请加 --yes。");
+                CliJson.WriteSuccess(new
+                {
+                    activePolicyId = previewView.ActivePolicyId,
+                    confirmed = false,
+                    preview = previewView.PolicyPreview,
+                }, VersionText);
             }
             else
             {
-                Console.WriteLine(Localizer.IsEnglish
-                    ? "Nothing changed. Add --yes to deactivate the current policy."
-                    : "未停用策略。确认请加 --yes。");
+                if (string.IsNullOrEmpty(previewView.ActivePolicyId))
+                {
+                    Console.WriteLine(Localizer.IsEnglish
+                        ? "No policy is active. Nothing to deactivate."
+                        : "当前未启用策略，无需停用。");
+                }
+                else
+                {
+                    var name = previewView.PolicyPreview?.PolicyName ?? previewView.ActivePolicyId;
+                    Console.WriteLine(Localizer.IsEnglish
+                        ? $"Current policy: '{name}'. Add --yes to deactivate and restore all rules."
+                        : $"当前策略：「{name}」。确认停用并恢复全部规则请加 --yes。");
+                }
+
+                if (!string.IsNullOrWhiteSpace(previewView.PolicyPreview?.BlockedReason))
+                {
+                    Console.WriteLine(Localizer.IsEnglish
+                        ? $"Blocked: {previewView.PolicyPreview.BlockedReason}"
+                        : $"当前不能停用：{previewView.PolicyPreview.BlockedReason}");
+                }
             }
-            return ExitUsage;
+            return ExitOk;
         }
 
         var response = ServiceClient.TryRequest(new ServiceRequest

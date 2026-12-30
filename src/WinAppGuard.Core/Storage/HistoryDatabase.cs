@@ -82,21 +82,27 @@ internal sealed class HistoryDatabase : IDisposable
     {
         lock (_gate)
         {
-            using var command = CreateCommandLocked();
-            command.CommandText =
-                "INSERT INTO audit_events(time_utc, kind, process_path, remote_address, payload) " +
-                "VALUES (@time, @kind, @path, @remote, @payload);";
-            command.Parameters.AddWithValue(
-                "@time", auditEvent.TimeUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-            command.Parameters.AddWithValue("@kind", (int)auditEvent.Kind);
-            command.Parameters.AddWithValue("@path", auditEvent.ProcessPath);
-            command.Parameters.AddWithValue("@remote", auditEvent.RemoteAddress);
-            command.Parameters.AddWithValue("@payload", auditEvent.ToJsonLine());
-            command.ExecuteNonQuery();
+            using var transaction = _connection!.BeginTransaction();
+
+            using (var command = CreateCommandLocked())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "INSERT INTO audit_events(time_utc, kind, process_path, remote_address, payload) " +
+                    "VALUES (@time, @kind, @path, @remote, @payload);";
+                command.Parameters.AddWithValue(
+                    "@time", auditEvent.TimeUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                command.Parameters.AddWithValue("@kind", (int)auditEvent.Kind);
+                command.Parameters.AddWithValue("@path", auditEvent.ProcessPath);
+                command.Parameters.AddWithValue("@remote", auditEvent.RemoteAddress);
+                command.Parameters.AddWithValue("@payload", auditEvent.ToJsonLine());
+                command.ExecuteNonQuery();
+            }
 
             if (auditEvent.Kind == AuditEventKind.Blocked && !string.IsNullOrWhiteSpace(auditEvent.RuleName))
             {
                 using var stats = CreateCommandLocked();
+                stats.Transaction = transaction;
                 stats.CommandText =
                     "INSERT INTO rule_hit_stats(rule_name, action, hit_count, first_hit_utc, last_hit_utc, " +
                     "last_program, last_remote, last_filter_id, updated_utc) " +
@@ -121,17 +127,26 @@ internal sealed class HistoryDatabase : IDisposable
                 stats.Parameters.AddWithValue("@fid", (long)auditEvent.FilterId);
                 stats.ExecuteNonQuery();
             }
+
+            transaction.Commit();
         }
     }
 
-    internal IReadOnlyList<Contracts.RuleHitStatDto> ReadRuleHitStats()
+    internal IReadOnlyList<Contracts.RuleHitStatDto> ReadRuleHitStats(int max = 0)
     {
         lock (_gate)
         {
             using var command = CreateCommandLocked();
             command.CommandText =
                 "SELECT rule_name, action, hit_count, first_hit_utc, last_hit_utc, last_program, last_remote " +
-                "FROM rule_hit_stats ORDER BY hit_count DESC, last_hit_utc DESC;";
+                "FROM rule_hit_stats ORDER BY hit_count DESC, last_hit_utc DESC" +
+                (max > 0 ? " LIMIT @max;" : ";");
+
+            if (max > 0)
+            {
+                command.Parameters.AddWithValue("@max", max);
+            }
+
             var list = new List<Contracts.RuleHitStatDto>();
             using var reader = command.ExecuteReader();
             while (reader.Read())
@@ -140,7 +155,7 @@ internal sealed class HistoryDatabase : IDisposable
                 {
                     RuleName = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
                     Action = reader.IsDBNull(1) ? "block" : reader.GetString(1),
-                    HitCount = reader.IsDBNull(2) ? 0 : reader.GetInt32(2),
+                    HitCount = reader.IsDBNull(2) ? 0 : reader.GetInt64(2),
                     FirstHitUtc = TryParseUtc(reader.IsDBNull(3) ? null : reader.GetString(3)),
                     LastHitUtc = TryParseUtc(reader.IsDBNull(4) ? null : reader.GetString(4)),
                     LastProgram = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
@@ -151,7 +166,9 @@ internal sealed class HistoryDatabase : IDisposable
         }
     }
 
-    internal IReadOnlyList<Contracts.RecentBlockDto> ReadRecentBlocks(int max)
+    internal IReadOnlyList<Contracts.RecentBlockDto> ReadRecentBlocks(
+        int max,
+        string? programPath = null)
     {
         if (max <= 0) max = 200;
         if (max > 2000) max = 2000;
@@ -159,8 +176,18 @@ internal sealed class HistoryDatabase : IDisposable
         lock (_gate)
         {
             using var command = CreateCommandLocked();
+            var filterByProgram = !string.IsNullOrWhiteSpace(programPath);
+
             command.CommandText =
-                "SELECT payload FROM audit_events WHERE kind = 1 ORDER BY id DESC LIMIT @max;";
+                "SELECT payload FROM audit_events WHERE kind = 1"
+                + (filterByProgram ? " AND process_path = @path COLLATE NOCASE" : string.Empty)
+                + " ORDER BY id DESC LIMIT @max;";
+
+            if (filterByProgram)
+            {
+                command.Parameters.AddWithValue("@path", programPath!.Trim());
+            }
+
             command.Parameters.AddWithValue("@max", max);
             var list = new List<Contracts.RecentBlockDto>();
             using var reader = command.ExecuteReader();
@@ -175,6 +202,7 @@ internal sealed class HistoryDatabase : IDisposable
                     RemoteAddress = evt.RemoteAddress,
                     RemotePort = evt.RemotePort,
                     Protocol = evt.Protocol,
+                    Direction = evt.Direction,
                     RuleName = evt.RuleName,
                 });
             }
@@ -191,6 +219,14 @@ internal sealed class HistoryDatabase : IDisposable
             command.CommandText = "DELETE FROM rule_hit_stats WHERE rule_name = @name;";
             command.Parameters.AddWithValue("@name", ruleName);
             command.ExecuteNonQuery();
+        }
+    }
+
+    internal void RemoveRuleHitStats(IEnumerable<string> ruleNames)
+    {
+        foreach (var name in ruleNames.Where(n => !string.IsNullOrWhiteSpace(n)))
+        {
+            RemoveRuleHitStat(name);
         }
     }
 
@@ -410,9 +446,25 @@ internal sealed class HistoryDatabase : IDisposable
     {
         lock (_gate)
         {
-            using var command = CreateCommandLocked();
-            command.CommandText = "DELETE FROM audit_events;";
-            return command.ExecuteNonQuery();
+            using var transaction = _connection!.BeginTransaction();
+
+            int deleted;
+            using (var command = CreateCommandLocked())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "DELETE FROM audit_events;";
+                deleted = command.ExecuteNonQuery();
+            }
+
+            using (var stats = CreateCommandLocked())
+            {
+                stats.Transaction = transaction;
+                stats.CommandText = "DELETE FROM rule_hit_stats;";
+                stats.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+            return deleted;
         }
     }
 

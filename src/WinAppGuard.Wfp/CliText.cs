@@ -73,7 +73,7 @@ public static class CliText
         "    只要求所有者账户；写命令（block / unblock / import / network-block 等）需要管理员权限。",
         "  - 命令行本身就是明确指令，所以这些命令不会弹确认框；批量或不可逆操作需要 --yes。",
         "  - 图形界面里的操作仍然每一条都要确认。",
-        "  - 退出码：0 成功 / 1 参数错误或未确认 / 2 执行失败 / 3 缺少管理员权限 / 4 未找到。",
+        "  - 退出码：0 成功 / 1 参数错误或未确认 / 2 执行失败 / 3 缺少管理员权限 / 4 未找到 / 10 仅 --diagnose：确认被拦截或规则被策略停用。",
         "",
     });
 
@@ -132,7 +132,7 @@ public static class CliText
         "  - The command line is an explicit instruction, so these commands never prompt; batch or",
         "    irreversible actions require --yes.",
         "  - GUI actions still ask for confirmation.",
-        "  - Exit codes: 0 success / 1 bad arguments or not confirmed / 2 failed / 3 not elevated / 4 not found.",
+        "  - Exit codes: 0 success / 1 bad arguments or not confirmed / 2 failed / 3 not elevated / 4 not found / 10 --diagnose only: confirmed blocked or rule disabled by policy.",
         "",
     });
 

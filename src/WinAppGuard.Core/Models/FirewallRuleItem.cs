@@ -48,7 +48,7 @@ public sealed class FirewallRuleItem
     public RuleExpiry Expiry { get; init; } = RuleExpiry.Never;
 
     /// <summary>6.7.0：该规则被 WFP 拦截的累计次数（仅阻止规则）。</summary>
-    public int HitCount { get; set; }
+    public long HitCount { get; set; }
 
     /// <summary>6.7.0：最近一次命中时间文本。</summary>
     public string LastHitText { get; set; } = "—";

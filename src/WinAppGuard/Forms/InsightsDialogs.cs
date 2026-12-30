@@ -16,14 +16,15 @@ internal sealed class DiagnosisDialog : Form
         MinimumSize = new Size(600, 420);
         ShowInTaskbar = false;
         MinimizeBox = false;
+        AutoScaleMode = AutoScaleMode.Font;
 
         var body = new RichTextBox
         {
             Dock = DockStyle.Fill,
             ReadOnly = true,
             BorderStyle = BorderStyle.None,
-            BackColor = SystemColors.Window,
-            ForeColor = SystemColors.WindowText,
+            BackColor = ThemePalette.IsDark ? ThemePalette.PageBackground : SystemColors.Window,
+            ForeColor = ThemePalette.IsDark ? Color.WhiteSmoke : SystemColors.WindowText,
             Font = new Font("Microsoft YaHei UI", 9.5F),
             WordWrap = true,
             Text = BuildReportText(report),
@@ -39,13 +40,6 @@ internal sealed class DiagnosisDialog : Form
         {
             try { Clipboard.SetText(body.Text); } catch (Exception) { }
         };
-        var diagnoseAgain = new Button
-        {
-            Text = Localizer.IsEnglish ? "Run again" : "重新诊断",
-            Dock = DockStyle.Left,
-            Width = 110,
-        };
-        diagnoseAgain.Visible = false;
         footer.Controls.Add(close);
         footer.Controls.Add(copy);
 
@@ -53,6 +47,7 @@ internal sealed class DiagnosisDialog : Form
         Controls.Add(footer);
         AcceptButton = close;
         CancelButton = close;
+        ThemePalette.Apply(this);
     }
 
     private static string BuildReportText(DiagnosisReportDto report)
@@ -137,7 +132,10 @@ internal sealed class RecentBlocksDialog : Form
 {
     private readonly MainForm _owner;
     private readonly DataGridView _grid;
+    private readonly Button _refreshButton;
+    private readonly Button _diagnoseButton;
     private List<RecentBlockDto> _items;
+    private bool _busy;
 
     public RecentBlocksDialog(MainForm owner, List<RecentBlockDto> items)
     {
@@ -146,10 +144,11 @@ internal sealed class RecentBlocksDialog : Form
 
         Text = $"{AppConstants.AppName} — {(Localizer.IsEnglish ? "Recent blocks" : "最近拦截")}";
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(900, 520);
-        MinimumSize = new Size(700, 400);
+        ClientSize = new Size(980, 520);
+        MinimumSize = new Size(720, 400);
         ShowInTaskbar = false;
         MinimizeBox = false;
+        AutoScaleMode = AutoScaleMode.Font;
 
         _grid = new DataGridViewBuffered
         {
@@ -172,6 +171,12 @@ internal sealed class RecentBlocksDialog : Form
         });
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
+            HeaderText = Localizer.IsEnglish ? "Direction" : "方向",
+            DataPropertyName = nameof(RecentBlockRow.Direction),
+            Width = 80,
+        });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
             HeaderText = Localizer.IsEnglish ? "Program" : "程序",
             DataPropertyName = nameof(RecentBlockRow.Program),
             Width = 180,
@@ -180,7 +185,7 @@ internal sealed class RecentBlocksDialog : Form
         {
             HeaderText = Localizer.IsEnglish ? "Remote" : "远端",
             DataPropertyName = nameof(RecentBlockRow.Remote),
-            Width = 180,
+            Width = 190,
         });
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
@@ -189,17 +194,37 @@ internal sealed class RecentBlocksDialog : Form
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
         });
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(12, 8, 12, 8) };
-        var close = new Button { Text = Localizer.T("关闭"), Dock = DockStyle.Right, Width = 96, DialogResult = DialogResult.OK };
-        var refresh = new Button { Text = Localizer.T("刷新"), Dock = DockStyle.Right, Width = 90 };
-        var diagnose = new Button
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 52,
+            Padding = new Padding(12, 8, 12, 8),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+        };
+        _diagnoseButton = new Button
         {
             Text = Localizer.IsEnglish ? "Diagnose selected program" : "诊断选中程序",
-            Dock = DockStyle.Left,
-            Width = 170,
+            AutoSize = true,
+            MinimumSize = new Size(150, 28),
+            Margin = new Padding(0, 0, 8, 0),
         };
-        refresh.Click += async (_, _) => await RefreshAsync();
-        diagnose.Click += async (_, _) =>
+        _refreshButton = new Button
+        {
+            Text = Localizer.T("刷新"),
+            AutoSize = true,
+            MinimumSize = new Size(80, 28),
+            Margin = new Padding(0, 0, 8, 0),
+        };
+        var close = new Button
+        {
+            Text = Localizer.T("关闭"),
+            AutoSize = true,
+            MinimumSize = new Size(80, 28),
+            DialogResult = DialogResult.OK,
+        };
+        _refreshButton.Click += async (_, _) => await RunBusyAsync(RefreshAsync);
+        _diagnoseButton.Click += async (_, _) =>
         {
             if (_grid.CurrentRow?.DataBoundItem is RecentBlockRow row && !string.IsNullOrWhiteSpace(row.ProcessPath))
             {
@@ -207,8 +232,8 @@ internal sealed class RecentBlocksDialog : Form
             }
         };
         footer.Controls.Add(close);
-        footer.Controls.Add(refresh);
-        footer.Controls.Add(diagnose);
+        footer.Controls.Add(_refreshButton);
+        footer.Controls.Add(_diagnoseButton);
 
         var content = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 10, 10, 6) };
         content.Controls.Add(_grid);
@@ -218,6 +243,7 @@ internal sealed class RecentBlocksDialog : Form
         AcceptButton = close;
         CancelButton = close;
 
+        ThemePalette.Apply(this);
         Bind();
     }
 
@@ -227,6 +253,11 @@ internal sealed class RecentBlocksDialog : Form
         _grid.DataSource = _items.Select(item => new RecentBlockRow
         {
             TimeText = item.TimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+            Direction = string.Equals(item.Direction, "inbound", StringComparison.OrdinalIgnoreCase)
+                ? (Localizer.IsEnglish ? "Inbound" : "入站")
+                : string.Equals(item.Direction, "outbound", StringComparison.OrdinalIgnoreCase)
+                    ? (Localizer.IsEnglish ? "Outbound" : "出站")
+                    : "—",
             ProcessPath = item.ProcessPath,
             Program = string.IsNullOrEmpty(item.ProcessPath) ? "" : Path.GetFileName(item.ProcessPath),
             Remote = $"{item.RemoteAddress}:{item.RemotePort}",
@@ -234,6 +265,39 @@ internal sealed class RecentBlocksDialog : Form
                 ? (Localizer.IsEnglish ? "(unknown rule)" : "（未知规则）")
                 : item.RuleName,
         }).ToList();
+    }
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _refreshButton.Enabled = false;
+        _diagnoseButton.Enabled = false;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            UiMessageBox.Show(this,
+                (Localizer.IsEnglish ? "Operation failed: " : "操作失败：") + ex.Message,
+                AppConstants.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed)
+            {
+                _refreshButton.Enabled = true;
+                _diagnoseButton.Enabled = true;
+            }
+        }
     }
 
     private async Task RefreshAsync()
@@ -250,6 +314,7 @@ internal sealed class RecentBlocksDialog : Form
     private sealed class RecentBlockRow
     {
         public string TimeText { get; set; } = string.Empty;
+        public string Direction { get; set; } = string.Empty;
         public string ProcessPath { get; set; } = string.Empty;
         public string Program { get; set; } = string.Empty;
         public string Remote { get; set; } = string.Empty;
@@ -265,91 +330,207 @@ internal sealed class PoliciesDialog : Form
     private readonly TextBox _descriptionBox;
     private readonly CheckedListBox _ruleList;
     private readonly Label _statusLabel;
+    private readonly Button _refreshButton;
+    private readonly Button _newButton;
+    private readonly Button _saveButton;
+    private readonly Button _deleteButton;
+    private readonly Button _activateButton;
+    private readonly Button _deactivateButton;
 
     private List<PolicyDto> _policies = new();
     private List<RuleDto> _rules = new();
     private string? _activePolicyId;
+    private bool _busy;
 
     public PoliciesDialog(MainForm owner)
     {
         _owner = owner;
         Text = $"{AppConstants.AppName} — {(Localizer.IsEnglish ? "Network policies" : "网络策略")}";
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(900, 580);
-        MinimumSize = new Size(700, 440);
+        ClientSize = new Size(920, 580);
+        MinimumSize = new Size(720, 440);
         ShowInTaskbar = false;
         MinimizeBox = false;
+        AutoScaleMode = AutoScaleMode.Font;
 
-        var leftPanel = new Panel { Dock = DockStyle.Left, Width = 230, Padding = new Padding(10, 10, 6, 10) };
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            Padding = new Padding(10),
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var leftPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 8, 0) };
         _policyList = new ListBox { Dock = DockStyle.Fill };
         _policyList.SelectedIndexChanged += (_, _) => LoadSelectedPolicy();
         leftPanel.Controls.Add(_policyList);
 
-        var rightPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 10, 10, 10) };
-
-        var formPanel = new Panel { Dock = DockStyle.Top, Height = 96 };
-        formPanel.Controls.Add(new Label { Text = Localizer.IsEnglish ? "Name" : "策略名称", Location = new Point(0, 6), AutoSize = true });
-        _nameBox = new TextBox { Location = new Point(76, 2), Width = 520 };
-        formPanel.Controls.Add(_nameBox);
-        formPanel.Controls.Add(new Label { Text = Localizer.IsEnglish ? "Description" : "说明", Location = new Point(0, 44), AutoSize = true });
-        _descriptionBox = new TextBox { Location = new Point(76, 40), Width = 520 };
-        formPanel.Controls.Add(_descriptionBox);
-
-        _statusLabel = new Label
+        var rightPanel = new TableLayoutPanel
         {
-            Dock = DockStyle.Bottom,
-            Height = 26,
-            Text = string.Empty,
-            AutoEllipsis = true,
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            Padding = new Padding(8, 0, 0, 0),
         };
+        rightPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var formPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            ColumnCount = 2,
+            RowCount = 2,
+            Margin = new Padding(0, 0, 0, 8),
+        };
+        formPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        formPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var nameLabel = new Label
+        {
+            Text = Localizer.IsEnglish ? "Name" : "策略名称",
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 6, 8, 6),
+        };
+        _nameBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
+        var descriptionLabel = new Label
+        {
+            Text = Localizer.IsEnglish ? "Description" : "说明",
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 6, 8, 6),
+        };
+        _descriptionBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
+
+        formPanel.Controls.Add(nameLabel, 0, 0);
+        formPanel.Controls.Add(_nameBox, 1, 0);
+        formPanel.Controls.Add(descriptionLabel, 0, 1);
+        formPanel.Controls.Add(_descriptionBox, 1, 1);
 
         _ruleList = new CheckedListBox
         {
             Dock = DockStyle.Fill,
             CheckOnClick = true,
+            IntegralHeight = false,
+        };
+
+        _statusLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            Height = 26,
+            Text = string.Empty,
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft,
         };
 
         var buttons = new FlowLayoutPanel
         {
-            Dock = DockStyle.Bottom,
-            Height = 44,
+            Dock = DockStyle.Fill,
+            AutoSize = true,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            WrapContents = true,
             Padding = new Padding(0, 6, 0, 0),
         };
 
-        Button MakeButton(string zh, string en, EventHandler handler)
+        Button MakeButton(string zh, string en)
         {
             var button = new Button
             {
                 Text = Localizer.IsEnglish ? en : zh,
-                Width = 92,
-                Height = 28,
-                Margin = new Padding(0, 0, 6, 0),
+                AutoSize = true,
+                MinimumSize = new Size(82, 28),
+                Margin = new Padding(0, 0, 6, 6),
                 UseVisualStyleBackColor = true,
             };
-            button.Click += handler;
             buttons.Controls.Add(button);
             return button;
         }
 
-        MakeButton("刷新", "Refresh", async (_, _) => await ReloadAsync());
-        MakeButton("新建", "New", (_, _) => BeginNewPolicy());
-        MakeButton("保存", "Save", async (_, _) => await SaveAsync());
-        MakeButton("删除", "Delete", async (_, _) => await DeleteAsync());
-        MakeButton("启用", "Activate", async (_, _) => await ActivateAsync());
-        MakeButton("停用", "Deactivate", async (_, _) => await DeactivateAsync());
-        MakeButton("关闭", "Close", (_, _) => Close());
+        _refreshButton = MakeButton("刷新", "Refresh");
+        _newButton = MakeButton("新建", "New");
+        _saveButton = MakeButton("保存", "Save");
+        _deleteButton = MakeButton("删除", "Delete");
+        _activateButton = MakeButton("启用", "Activate");
+        _deactivateButton = MakeButton("停用", "Deactivate");
+        var closeButton = MakeButton("关闭", "Close");
 
-        rightPanel.Controls.Add(_ruleList);
-        rightPanel.Controls.Add(formPanel);
-        rightPanel.Controls.Add(buttons);
-        rightPanel.Controls.Add(_statusLabel);
+        _refreshButton.Click += async (_, _) => await RunBusyAsync(ReloadAsync);
+        _newButton.Click += (_, _) => BeginNewPolicy();
+        _saveButton.Click += async (_, _) => await RunBusyAsync(SaveAsync);
+        _deleteButton.Click += async (_, _) => await RunBusyAsync(DeleteAsync);
+        _activateButton.Click += async (_, _) => await RunBusyAsync(ActivateAsync);
+        _deactivateButton.Click += async (_, _) => await RunBusyAsync(DeactivateAsync);
+        closeButton.Click += (_, _) => Close();
 
-        Controls.Add(rightPanel);
-        Controls.Add(leftPanel);
+        rightPanel.Controls.Add(formPanel, 0, 0);
+        rightPanel.Controls.Add(_ruleList, 0, 1);
+        rightPanel.Controls.Add(_statusLabel, 0, 2);
+        rightPanel.Controls.Add(buttons, 0, 3);
 
-        Shown += async (_, _) => await ReloadAsync();
+        root.Controls.Add(leftPanel, 0, 0);
+        root.Controls.Add(rightPanel, 1, 0);
+        Controls.Add(root);
+
+        ThemePalette.Apply(this);
+
+        Shown += async (_, _) => await RunBusyAsync(ReloadAsync);
+    }
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        UpdateEditability();
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            UiMessageBox.Show(this,
+                (Localizer.IsEnglish ? "Operation failed: " : "操作失败：") + ex.Message,
+                AppConstants.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed)
+            {
+                UpdateEditability();
+            }
+        }
+    }
+
+    private void UpdateEditability()
+    {
+        var policy = SelectedPolicy();
+        var isActive = policy is not null
+            && string.Equals(policy.Id, _activePolicyId, StringComparison.OrdinalIgnoreCase);
+
+        _policyList.Enabled = !_busy;
+        _nameBox.Enabled = !_busy && !isActive;
+        _descriptionBox.Enabled = !_busy && !isActive;
+        _ruleList.Enabled = !_busy && !isActive;
+        _refreshButton.Enabled = !_busy;
+        _newButton.Enabled = !_busy;
+        _saveButton.Enabled = !_busy && !isActive;
+        _deleteButton.Enabled = !_busy && policy is not null && !isActive;
+        _activateButton.Enabled = !_busy && policy is not null && !isActive;
+        _deactivateButton.Enabled = !_busy && !string.IsNullOrEmpty(_activePolicyId);
     }
 
     private async Task ReloadAsync()
@@ -417,6 +598,7 @@ internal sealed class PoliciesDialog : Form
             _statusLabel.Text = _activePolicyId is null
                 ? (Localizer.IsEnglish ? "No policy active: all rules are in effect." : "当前未启用策略：全部规则生效。")
                 : (Localizer.IsEnglish ? "Policy active." : "当前已启用策略。");
+            UpdateEditability();
             return;
         }
 
@@ -430,8 +612,9 @@ internal sealed class PoliciesDialog : Form
         }
 
         _statusLabel.Text = string.Equals(policy.Id, _activePolicyId, StringComparison.OrdinalIgnoreCase)
-            ? (Localizer.IsEnglish ? "This policy is active." : "这是当前生效的策略。")
+            ? (Localizer.IsEnglish ? "This policy is active and read-only. Deactivate it to edit." : "这是当前生效的策略，只读；停用后方可编辑。")
             : (Localizer.IsEnglish ? "Not active." : "未启用。");
+        UpdateEditability();
     }
 
     private void BeginNewPolicy()
@@ -440,6 +623,8 @@ internal sealed class PoliciesDialog : Form
         _nameBox.Text = string.Empty;
         _descriptionBox.Text = string.Empty;
         for (var i = 0; i < _ruleList.Items.Count; i++) _ruleList.SetItemChecked(i, false);
+        _statusLabel.Text = Localizer.IsEnglish ? "New policy." : "新建策略。";
+        UpdateEditability();
         _nameBox.Focus();
     }
 
@@ -507,7 +692,7 @@ internal sealed class PoliciesDialog : Form
         var policy = SelectedPolicy();
         if (policy is null) return;
 
-        var count = _ruleList.CheckedItems.Count;
+        var count = policy.RuleNames.Count;
         var message = Localizer.IsEnglish
             ? $"Activate policy '{policy.Name}'?\n\nSelected rules: {count}\nUnselected permanent rules will stop taking effect.\nTemporary rules and strict mode are not managed by policies.\nStrict mode must be off to switch policies."
             : $"确定启用策略「{policy.Name}」？\n\n已选规则：{count} 条\n未被选中的永久规则将停止生效。\n临时规则和严格模式不受策略管理；严格模式开启时不能切换策略。";
@@ -565,7 +750,10 @@ internal sealed class PoliciesDialog : Form
             var action = string.Equals(Rule.Action, "allow", StringComparison.OrdinalIgnoreCase)
                 ? (Localizer.IsEnglish ? "allow" : "允许")
                 : (Localizer.IsEnglish ? "block" : "阻止");
-            return $"[{action}] {Rule.Name}  —  {Rule.Value}";
+            var disabled = Rule.Enabled
+                ? string.Empty
+                : (Localizer.IsEnglish ? " [inactive]" : " [未生效]");
+            return $"[{action}] {Rule.Name}{disabled}  —  {Rule.Value}";
         }
     }
 }

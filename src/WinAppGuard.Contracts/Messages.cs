@@ -206,6 +206,9 @@ public sealed class ServiceRequest
 
     public int DiagnoseRemotePort { get; set; }
 
+    /// <summary>6.7.1：诊断输出语言（zh / en）；空 = 服务端默认。</summary>
+    public string? Language { get; set; }
+
     public int QueryLimit { get; set; }
 
     public string? RecentBlocksProgramPath { get; set; }

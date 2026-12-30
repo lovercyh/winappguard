@@ -295,6 +295,9 @@ public sealed class RulesView : ResponsePayload
     public List<WinAppGuard.Contracts.RuleDto>? Rules { get; set; }
 
     public QueryMeta? Meta { get; set; }
+
+    /// <summary>6.7.1：当前生效的策略 ID（空 = 未启用策略，规则页可编辑）。</summary>
+    public string? ActivePolicyId { get; set; }
 }
 
 /// <summary>过滤器 id → 规则名（rules.filterMap）。</summary>

@@ -15,6 +15,7 @@ internal sealed class IncidentEngine
         "acrord32.exe", "acrobat.exe", "foxitreader.exe", "wps.exe", "et.exe", "wpp.exe",
     };
 
+    private readonly object _sync = new();
     private readonly IClock _clock;
     private readonly IncidentEngineOptions _options;
     private readonly Dictionary<IncidentProcessIdentity, ProcessContext> _processes = new();
@@ -31,72 +32,119 @@ internal sealed class IncidentEngine
     private long _truncatedIncidents;
     private DateTime _nextPruneUtc = DateTime.MinValue;
 
-    internal IncidentEngine(IClock? clock = null, IncidentEngineOptions? options = null)
+    internal IncidentEngine(
+        IClock? clock = null,
+        IncidentEngineOptions? options = null,
+        long initialIncidentId = 0,
+        long initialNodeId = 0)
     {
         _clock = clock ?? SystemClock.Instance;
         _options = options ?? new IncidentEngineOptions();
+        _nextIncidentId = Math.Max(0, initialIncidentId);
+        _nextNodeId = Math.Max(0, initialNodeId);
     }
 
-    internal IReadOnlyList<Incident> Active => _active.ToList();
+    internal IReadOnlyList<Incident> Active
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _active.Select(item => item.Clone()).ToList();
+            }
+        }
+    }
 
     internal Action<Incident>? IncidentChanged { get; set; }
 
-    internal IncidentEngineStats Stats => new(
-        _active.Count,
-        _processes.Count,
-        _pending.Count,
-        Interlocked.Read(ref _candidates),
-        Interlocked.Read(ref _unattributed),
-        Interlocked.Read(ref _pendingDropped),
-        Interlocked.Read(ref _storyFires),
-        Interlocked.Read(ref _truncatedIncidents));
+    internal IncidentEngineStats Stats
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return new IncidentEngineStats(
+                    _active.Count,
+                    _processes.Count,
+                    _pending.Count,
+                    Interlocked.Read(ref _candidates),
+                    Interlocked.Read(ref _unattributed),
+                    Interlocked.Read(ref _pendingDropped),
+                    Interlocked.Read(ref _storyFires),
+                    Interlocked.Read(ref _truncatedIncidents));
+            }
+        }
+    }
 
-    internal Incident? Find(long id) => _active.FirstOrDefault(item => item.Id == id);
+    internal Incident? Find(long id)
+    {
+        lock (_sync)
+        {
+            return _active.FirstOrDefault(item => item.Id == id)?.Clone();
+        }
+    }
+
+    /// <summary>6.7.2：统一分配节点 ID，供宿主写回历史裁决节点时也避开旧 ID。</summary>
+    internal long NextNodeId() => Interlocked.Increment(ref _nextNodeId);
 
     internal void ConfigureStories(bool scriptDelivery, bool lolbinC2, bool blockEvasion)
     {
-        _options.ScriptDeliveryEnabled = scriptDelivery;
-        _options.LolbinC2Enabled = lolbinC2;
-        _options.BlockEvasionEnabled = blockEvasion;
+        lock (_sync)
+        {
+            _options.ScriptDeliveryEnabled = scriptDelivery;
+            _options.LolbinC2Enabled = lolbinC2;
+            _options.BlockEvasionEnabled = blockEvasion;
+        }
     }
 
     internal void Observe(TelemetryEvent telemetry)
     {
-        if (telemetry.ObservedUtc >= _nextPruneUtc)
+        lock (_sync)
         {
-            _nextPruneUtc = telemetry.ObservedUtc.AddSeconds(30);
-            Prune(telemetry.ObservedUtc);
-        }
+            if (telemetry.ObservedUtc >= _nextPruneUtc)
+            {
+                _nextPruneUtc = telemetry.ObservedUtc.AddSeconds(30);
+                Prune(telemetry.ObservedUtc);
+            }
 
-        switch (telemetry)
-        {
-            case ProcessStartEvent start:
-                OnProcessStart(start);
-                break;
-            case ProcessStopEvent stop:
-                OnProcessStop(stop);
-                break;
-            case FlowEvent flow:
-                OnFlow(flow);
-                break;
-            case DnsEvent dns:
-                OnDns(dns);
-                break;
-            case AlertEvent alert:
-                OnAlert(alert);
-                break;
-            case BlockEvent block:
-                OnBlock(block);
-                break;
-            case VerdictEvent verdict:
-                OnVerdict(verdict);
-                break;
+            switch (telemetry)
+            {
+                case ProcessStartEvent start:
+                    OnProcessStart(start);
+                    break;
+                case ProcessStopEvent stop:
+                    OnProcessStop(stop);
+                    break;
+                case FlowEvent flow:
+                    OnFlow(flow);
+                    break;
+                case DnsEvent dns:
+                    OnDns(dns);
+                    break;
+                case AlertEvent alert:
+                    OnAlert(alert);
+                    break;
+                case BlockEvent block:
+                    OnBlock(block);
+                    break;
+                case VerdictEvent verdict:
+                    OnVerdict(verdict);
+                    break;
+            }
         }
     }
 
     internal bool ApplyVerdict(long incidentId, VerdictKind verdict, string? reason)
     {
-        var incident = Find(incidentId);
+        lock (_sync)
+        {
+            return ApplyVerdictLocked(incidentId, verdict, reason);
+        }
+    }
+
+    private bool ApplyVerdictLocked(long incidentId, VerdictKind verdict, string? reason)
+    {
+        var incident = _active.FirstOrDefault(item => item.Id == incidentId);
 
         if (incident is null)
         {
@@ -301,7 +349,8 @@ internal sealed class IncidentEngine
 
     private void OnVerdict(VerdictEvent evt)
     {
-        ApplyVerdict(evt.IncidentId, evt.Verdict, evt.Reason);
+        var applied = ApplyVerdictLocked(evt.IncidentId, evt.Verdict, evt.Reason);
+        evt.Completion?.TrySetResult(applied);
     }
 
     private void TryFireScriptDelivery(ProcessContext child, FlowEvent? flow, AlertEvent? alert)
@@ -477,20 +526,21 @@ internal sealed class IncidentEngine
             return;
         }
 
+        // 6.7.2：父进程已被阻止、子进程发起外联即记录 BlockEvasion。
+        // 子进程是否也被阻止只影响置信度与文案，不再一票否决。
         var confidence = 65;
-        confidence += child.Blocked ? -20 : 5;
         confidence += flow.Outbound ? 5 : 0;
+        confidence += child.Blocked ? 0 : 5;
         confidence = Math.Clamp(confidence, 0, 95);
 
-        if (confidence < 65)
-        {
-            return;
-        }
+        var childBlocked = child.Blocked;
 
         Fire(
             StoryKind.BlockEvasion,
             child,
-            "已阻断程序通过子进程继续外联",
+            childBlocked
+                ? "已阻断程序通过子进程尝试外联（子进程也被阻止）"
+                : "已阻断程序通过子进程继续外联",
             confidence,
             incident =>
             {
@@ -508,8 +558,10 @@ internal sealed class IncidentEngine
                 if (childNode is not null && flowNode is not null)
                 {
                     AddEdge(incident, childNode, flowNode, "connected",
-                        $"子进程未被阻断，观察到外联 {flow.Remote}:{flow.RemotePort}",
-                        20, true);
+                        childBlocked
+                            ? $"子进程也被阻止，观察到外联尝试 {flow.Remote}:{flow.RemotePort}"
+                            : $"子进程未被阻止，观察到外联 {flow.Remote}:{flow.RemotePort}",
+                        childBlocked ? 15 : 20, true);
                 }
             });
     }
@@ -755,7 +807,7 @@ internal sealed class IncidentEngine
         bool uncertain = false)
         => new()
         {
-            Id = Interlocked.Increment(ref _nextNodeId),
+            Id = NextNodeId(),
             Kind = kind,
             ObservedUtc = observedUtc,
             SourceTimeUtc = sourceTimeUtc,
@@ -886,6 +938,17 @@ internal sealed class IncidentEngine
 
             if (pending.Pid != identity.Pid)
             {
+                continue;
+            }
+
+            // 6.7.2：PID 可能被复用。事件时间明显早于新进程启动时间时，
+            // 属于旧进程残留，不能挂到新进程上。
+            if (identity.IsKnown
+                && pending.Event.TimelineUtc
+                    < identity.StartUtc - _options.PendingStartTolerance)
+            {
+                _pending.RemoveAt(i);
+                Interlocked.Increment(ref _pendingDropped);
                 continue;
             }
 

@@ -86,7 +86,7 @@ internal static class UninstallRegistration
         }
     }
 
-    private static string DisplayVersion()
+    internal static string DisplayVersion()
     {
         var informational = typeof(UninstallRegistration).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?

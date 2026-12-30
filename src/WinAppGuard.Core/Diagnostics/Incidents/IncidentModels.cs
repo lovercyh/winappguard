@@ -161,6 +161,29 @@ internal sealed class Incident
             LastUtc = utc;
         }
     }
+
+    /// <summary>6.7.2：跨线程/持久化队列使用的深拷贝快照。</summary>
+    internal Incident Clone()
+    {
+        var copy = new Incident
+        {
+            Id = Id,
+            Version = Version,
+            Story = Story,
+            Title = Title,
+            Status = Status,
+            Confidence = Confidence,
+            Root = Root,
+            FirstUtc = FirstUtc,
+            LastUtc = LastUtc,
+            Truncated = Truncated,
+            DismissReason = DismissReason,
+        };
+
+        copy.Nodes.AddRange(Nodes);
+        copy.Edges.AddRange(Edges);
+        return copy;
+    }
 }
 
 internal sealed record IncidentEngineStats(
@@ -198,6 +221,9 @@ internal sealed class IncidentEngineOptions
     internal TimeSpan ProcessRetention { get; init; } = TimeSpan.FromHours(2);
 
     internal TimeSpan PendingRetention { get; init; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>6.7.2：pending 事件回填时允许早于进程启动时间的乱序容差。</summary>
+    internal TimeSpan PendingStartTolerance { get; init; } = TimeSpan.FromSeconds(10);
 
     internal TimeSpan ScriptDeliveryWindow { get; init; } = TimeSpan.FromMinutes(10);
 }

@@ -696,11 +696,17 @@ internal sealed class HistoryDatabase : IDisposable
             {
                 command.Transaction = transaction;
                 command.CommandText =
-                    "INSERT OR REPLACE INTO incidents(" +
+                    "INSERT INTO incidents(" +
                     "id, version, story, title, status, confidence, root_pid, root_start_utc, " +
                     "first_utc, last_utc, truncated, dismiss_reason) VALUES (" +
                     "@id, @version, @story, @title, @status, @confidence, @root_pid, @root_start_utc, " +
-                    "@first_utc, @last_utc, @truncated, @dismiss_reason);";
+                    "@first_utc, @last_utc, @truncated, @dismiss_reason) " +
+                    "ON CONFLICT(id) DO UPDATE SET " +
+                    "version = excluded.version, story = excluded.story, title = excluded.title, " +
+                    "status = excluded.status, confidence = excluded.confidence, " +
+                    "root_pid = excluded.root_pid, root_start_utc = excluded.root_start_utc, " +
+                    "first_utc = excluded.first_utc, last_utc = excluded.last_utc, " +
+                    "truncated = excluded.truncated, dismiss_reason = excluded.dismiss_reason;";
                 command.Parameters.AddWithValue("@id", incident.Id);
                 command.Parameters.AddWithValue("@version", incident.Version);
                 command.Parameters.AddWithValue("@story", (int)incident.Story);
@@ -841,6 +847,26 @@ internal sealed class HistoryDatabase : IDisposable
             }
 
             transaction.Commit();
+        }
+    }
+
+    /// <summary>
+    /// 6.7.2：事件链与证据节点的当前最大 ID。
+    /// 引擎重启后从水位之后分配，避免覆盖历史链。
+    /// </summary>
+    internal (long IncidentId, long NodeId) GetIncidentIdFloor()
+    {
+        lock (_gate)
+        {
+            using var command = CreateCommandLocked();
+            command.CommandText =
+                "SELECT " +
+                "COALESCE((SELECT MAX(id) FROM incidents), 0), " +
+                "COALESCE((SELECT MAX(id) FROM incident_nodes), 0);";
+            using var reader = command.ExecuteReader();
+            return reader.Read()
+                ? (reader.GetInt64(0), reader.GetInt64(1))
+                : (0, 0);
         }
     }
 

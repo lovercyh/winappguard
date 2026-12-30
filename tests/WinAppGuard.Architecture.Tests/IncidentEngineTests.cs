@@ -145,8 +145,9 @@ public sealed class IncidentEngineTests
         var incident = Assert.Single(engine.Active);
         Assert.True(engine.ApplyVerdict(incident.Id, VerdictKind.FalsePositive, "normal macro"));
 
-        Assert.Equal(IncidentStatus.Dismissed, incident.Status);
-        Assert.Equal("normal macro", incident.DismissReason);
+        var updated = Assert.Single(engine.Active);
+        Assert.Equal(IncidentStatus.Dismissed, updated.Status);
+        Assert.Equal("normal macro", updated.DismissReason);
     }
 
     [Fact]
@@ -218,6 +219,130 @@ public sealed class IncidentEngineTests
         engine.Observe(Flow(child, "203.0.113.70", 443, clock.UtcNow.AddSeconds(20)));
 
         Assert.Empty(engine.Active);
+    }
+
+    [Fact]
+    public void EngineIdFloorPreventsRestartIdReuse()
+    {
+        var clock = new FakeClock(Utc(2026, 12, 10, 10, 0, 0));
+        var engine = new IncidentEngine(clock, initialIncidentId: 41, initialNodeId: 100);
+        var parent = new IncidentProcessIdentity(1200, clock.UtcNow);
+        var child = new IncidentProcessIdentity(1201, clock.UtcNow.AddSeconds(10));
+
+        engine.Observe(Start(parent, null, @"C:\Office\WINWORD.EXE", null, clock.UtcNow));
+        engine.Observe(Start(child, parent, @"C:\Windows\System32\wscript.exe", "LOLBIN-WSCRIPT", clock.UtcNow.AddSeconds(10)));
+        engine.Observe(Flow(child, "203.0.113.80", 443, clock.UtcNow.AddSeconds(20)));
+
+        var incident = Assert.Single(engine.Active);
+        Assert.Equal(42, incident.Id);
+        Assert.All(incident.Nodes, node => Assert.True(node.Id > 100));
+    }
+
+    [Fact]
+    public void BlockedChildStillCreatesBlockEvasionIncident()
+    {
+        var clock = new FakeClock(Utc(2026, 12, 10, 10, 0, 0));
+        var engine = new IncidentEngine(clock);
+        var parent = new IncidentProcessIdentity(1300, clock.UtcNow.AddSeconds(1));
+        var child = new IncidentProcessIdentity(1301, clock.UtcNow.AddSeconds(5));
+
+        engine.Observe(new BlockEvent
+        {
+            ObservedUtc = clock.UtcNow,
+            Source = "test",
+            TargetPath = @"C:\Tools\blocked.exe",
+            Reason = "user block",
+        });
+        engine.Observe(new BlockEvent
+        {
+            ObservedUtc = clock.UtcNow,
+            Source = "test",
+            TargetPath = @"C:\Tools\child.exe",
+            Reason = "user block",
+        });
+
+        engine.Observe(Start(parent, null, @"C:\Tools\blocked.exe", null, clock.UtcNow.AddSeconds(1)));
+        engine.Observe(Start(child, parent, @"C:\Tools\child.exe", null, clock.UtcNow.AddSeconds(5)));
+        engine.Observe(Flow(child, "203.0.113.81", 443, clock.UtcNow.AddSeconds(8)));
+
+        var incident = Assert.Single(engine.Active);
+        Assert.Equal(StoryKind.BlockEvasion, incident.Story);
+        Assert.True(incident.Confidence >= 65);
+        Assert.Contains(incident.Edges, edge => edge.EvidenceText.Contains("也被阻止", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PendingAlertFromOldPidIsNotAttachedToReusedPid()
+    {
+        var clock = new FakeClock(Utc(2026, 12, 10, 10, 0, 0));
+        var engine = new IncidentEngine(clock);
+        var reusedPid = 1400;
+
+        engine.Observe(new AlertEvent
+        {
+            ObservedUtc = clock.UtcNow,
+            Source = "test",
+            Pid = reusedPid,
+            SignatureId = "ET-LOLBIN-C2",
+            Score = 80,
+            Remote = "198.51.100.10",
+            RemotePort = 443,
+        });
+
+        var newProcess = new IncidentProcessIdentity(reusedPid, clock.UtcNow.AddSeconds(30));
+        engine.Observe(Start(newProcess, null, @"C:\Windows\System32\mshta.exe", "LOLBIN-MSHTA-REMOTE", clock.UtcNow.AddSeconds(30)));
+
+        Assert.Empty(engine.Active);
+        Assert.Equal(1, engine.Stats.PendingDropped);
+    }
+
+    [Fact]
+    public async Task VerdictEventCompletesAndUpdatesIncident()
+    {
+        var clock = new FakeClock(Utc(2026, 12, 10, 10, 0, 0));
+        var engine = new IncidentEngine(clock);
+        var parent = new IncidentProcessIdentity(1500, clock.UtcNow);
+        var child = new IncidentProcessIdentity(1501, clock.UtcNow.AddSeconds(10));
+
+        engine.Observe(Start(parent, null, @"C:\Office\WINWORD.EXE", null, clock.UtcNow));
+        engine.Observe(Start(child, parent, @"C:\Windows\System32\wscript.exe", "LOLBIN-WSCRIPT", clock.UtcNow.AddSeconds(10)));
+        engine.Observe(Flow(child, "203.0.113.82", 443, clock.UtcNow.AddSeconds(20)));
+
+        var incidentId = Assert.Single(engine.Active).Id;
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        engine.Observe(new VerdictEvent
+        {
+            ObservedUtc = clock.UtcNow.AddSeconds(21),
+            Source = "test",
+            IncidentId = incidentId,
+            Verdict = VerdictKind.FalsePositive,
+            Reason = "expected",
+            Completion = completion,
+        });
+
+        Assert.True(completion.Task.IsCompletedSuccessfully);
+        Assert.True(await completion.Task);
+        Assert.Equal(IncidentStatus.Dismissed, engine.Find(incidentId)!.Status);
+    }
+
+    [Fact]
+    public void ConcurrentObserveConfigureAndReadsDoNotThrow()
+    {
+        var clock = new FakeClock(Utc(2026, 12, 10, 10, 0, 0));
+        var engine = new IncidentEngine(clock);
+
+        Parallel.For(0, 64, i =>
+        {
+            var identity = new IncidentProcessIdentity(2000 + i, clock.UtcNow.AddSeconds(i));
+            engine.ConfigureStories(i % 2 == 0, true, true);
+            engine.Observe(Start(identity, null, @"C:\Windows\System32\powershell.exe", "LOLBIN-POWERSHELL-ENCODED", clock.UtcNow.AddSeconds(i)));
+            engine.Observe(Flow(identity, $"203.0.113.{i % 200}", 443, clock.UtcNow.AddSeconds(i + 1)));
+            _ = engine.Active;
+            _ = engine.Stats;
+        });
+
+        Assert.True(engine.Stats.Processes >= 1);
     }
 
     private static ProcessStartEvent Start(

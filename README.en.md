@@ -10,13 +10,12 @@ Open-source firewall · built on WFP · source available for audit and self-buil
 
 WinAppGuard does not make you browse a program list. It shows the **connections that are online right now**: start from "which program is online", end at "blocked".
 
-> **Current release: 6.7.1**
+> **Current release: 6.7.2**
 >
-> - Fixes policy baseline backup, incremental filter application, hidden disabled rules and failure rollback; the rules page is truly read-only while a policy is active.
-> - Fixes audit attribution, rule hit statistics accounting and recent-block filtering; recent blocks now include a direction column.
-> - Diagnosis now considers protocol/port scope, allow rules and IP rules, and follows the requested language; CLI previews, `--limit` and exit codes are consistent.
-> - Adds policy planner, hit-stat, diagnosis and permission-guard tests, plus policy/diagnosis/security documentation.
-> - All 6.7.0 diagnosis, policy, hit-statistics, recent-block and CLI commands remain; 6.6.1 UI fixes and the unified default UI font remain included.
+> - Incident engine fixes: restarts no longer overwrite old chains, engine access is serialized, async persistence no longer blocks the engine thread on a full queue, pending backfill validates process start time, and BlockEvasion semantics are corrected.
+> - The installer displays the version being installed in its title and install/repair/upgrade messages.
+> - All 6.7.1 policy correctness, audit/hit-statistics and diagnosis/CLI fixes remain, along with the 6.7.0 diagnosis, policy, hit-statistics, recent-block and CLI commands.
+> - 6.6.1 UI fixes and the unified default UI font remain included.
 > - Incident chains link processes, network flows, DNS, alerts and blocks into an explainable attack story.
 > - Dark mode and interactive Windows Toast notifications; dark mode applies after a restart.
 > - Three stories: script/macro delivery, LOLBin C2 and block evasion; verdict, block, trust and temporary block actions.

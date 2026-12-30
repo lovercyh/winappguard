@@ -118,4 +118,7 @@ internal sealed class VerdictEvent : TelemetryEvent
     internal VerdictKind Verdict { get; init; }
 
     internal string? Reason { get; init; }
+
+    /// <summary>6.7.2：经由 TelemetryBus 投递时的完成通知（异常在引擎之外处理）。</summary>
+    internal TaskCompletionSource<bool>? Completion { get; init; }
 }

@@ -135,7 +135,8 @@ internal static class Program
     private static void PrintUsage()
     {
         // 帮助文本按语言分段：两种语言各自完整，用户不用在两种语言之间来回找。
-        Console.WriteLine("WinAppGuard 安装工具 | WinAppGuard Setup");
+        var version = UninstallRegistration.DisplayVersion();
+        Console.WriteLine($"WinAppGuard 安装工具 v{version} | WinAppGuard Setup v{version}");
         Console.WriteLine();
 
         Console.WriteLine("  双击 WinAppGuardSetup.exe            安装（未装）或修复（已装），并创建桌面快捷方式；完成后自动启动界面");
@@ -186,7 +187,11 @@ internal static class Program
 
     private static int Install(bool allowOwnerMismatch)
     {
-        SetupLog.Info($"Install start, version={System.Reflection.Assembly.GetExecutingAssembly().GetName().Version}");
+        var setupVersion = UninstallRegistration.DisplayVersion();
+        SetupLog.Info($"Install start, version={setupVersion}");
+        Bilingual.Say(
+            $"当前正在安装：WinAppGuard {setupVersion}",
+            $"Installing: WinAppGuard {setupVersion}");
 
         if (ServiceControl.IsInstalled(ServiceProtocol.ServiceName))
         {
@@ -665,7 +670,11 @@ internal static class Program
     }
     private static int Repair(bool allowOwnerMismatch)
     {
-        SetupLog.Info($"Repair/upgrade start, version={System.Reflection.Assembly.GetExecutingAssembly().GetName().Version}");
+        var setupVersion = UninstallRegistration.DisplayVersion();
+        SetupLog.Info($"Repair/upgrade start, version={setupVersion}");
+        Bilingual.Say(
+            $"当前正在安装/升级：WinAppGuard {setupVersion}",
+            $"Installing/upgrading: WinAppGuard {setupVersion}");
         using var payload = LocatePayload();
 
         // 4.1：修复/升级同样要求 Npcap；顺序放在停服务之前，避免"拒绝安装却把服务停了"。
@@ -1655,7 +1664,10 @@ internal static class Program
     /// <summary>双击安装器（无参数）：未安装就装，已安装就修复。</summary>
     private static int RunSetupDefault(bool allowOwnerMismatch)
     {
-        Bilingual.Say("WinAppGuard 安装工具（双击模式）", "WinAppGuard Setup (double-click mode)");
+        var version = UninstallRegistration.DisplayVersion();
+        Bilingual.Say(
+            $"WinAppGuard 安装工具 v{version}（双击模式）",
+            $"WinAppGuard Setup v{version} (double-click mode)");
         Console.WriteLine();
 
         var code = ServiceControl.IsInstalled(ServiceProtocol.ServiceName)
@@ -1760,14 +1772,18 @@ internal static class Program
 
     private static int InstallWithBanner(bool allowOwnerMismatch)
     {
-        Bilingual.Say("执行安装…", "Installing…");
+        var version = UninstallRegistration.DisplayVersion();
+        Bilingual.Say($"执行安装 WinAppGuard {version}…", $"Installing WinAppGuard {version}…");
         Console.WriteLine();
         return Install(allowOwnerMismatch);
     }
 
     private static int RepairWithBanner(bool allowOwnerMismatch)
     {
-        Bilingual.Say("检测到已安装：执行修复（保留密钥、规则与数据）…", "Already installed: repairing (key, rules and data are kept)…");
+        var version = UninstallRegistration.DisplayVersion();
+        Bilingual.Say(
+            $"检测到已安装：执行修复/升级到 WinAppGuard {version}（保留密钥、规则与数据）…",
+            $"Already installed: repairing/upgrading to WinAppGuard {version} (key, rules and data are kept)…");
         Console.WriteLine();
         return Repair(allowOwnerMismatch);
     }

@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using WinAppGuard.Contracts;
 using WinAppGuard.Contracts.Protocol;
 using WinAppGuard.Core;
@@ -22,10 +21,9 @@ internal static class IncidentHost
     private const int RetentionDays = 30;
     private const int MaxPersistedIncidents = 5000;
 
-    private static TelemetryBus? _bus;
-    private static IncidentEngine? _engine;
-    private static Channel<Incident>? _writeQueue;
-    private static Task? _writer;
+    private static volatile TelemetryBus? _bus;
+    private static volatile IncidentEngine? _engine;
+    private static volatile IncidentPersistenceQueue? _persistence;
     private static JsonStateFile<IncidentStorySettingsState>? _settingsFile;
     private static IncidentStorySettingsState _settings = new();
     private static CancellationTokenSource? _cts;
@@ -33,7 +31,6 @@ internal static class IncidentHost
     private static System.Threading.Timer? _pruneTimer;
     private static bool _started;
     private static DateTime _nextPruneUtc = DateTime.MinValue;
-    private static long _verdictNodeId = DateTime.UtcNow.Ticks;
 
     internal static bool Started
     {
@@ -60,7 +57,14 @@ internal static class IncidentHost
             }
 
             _bus = new TelemetryBus();
-            _engine = new IncidentEngine();
+
+            var (initialIncidentId, initialNodeId) = LoadIncidentIdFloor();
+            _persistence = new IncidentPersistenceQueue(
+                WriteIncident,
+                ex => ServiceLog.Warning("WAG-INC-013", "Incident persistence queue write failed; will retry.", ex));
+            _engine = new IncidentEngine(
+                initialIncidentId: initialIncidentId,
+                initialNodeId: initialNodeId);
             _engine.IncidentChanged = PersistIncident;
 
             _settingsFile ??= new JsonStateFile<IncidentStorySettingsState>(
@@ -80,15 +84,6 @@ internal static class IncidentHost
                 _settings.LolbinC2Enabled,
                 _settings.BlockEvasionEnabled);
 
-            _writeQueue = Channel.CreateBounded<Incident>(
-                new BoundedChannelOptions(256)
-                {
-                    FullMode = BoundedChannelFullMode.Wait,
-                    SingleReader = true,
-                    SingleWriter = false,
-                    AllowSynchronousContinuations = false,
-                });
-
             _cts = new CancellationTokenSource();
             _started = true;
 
@@ -101,12 +96,7 @@ internal static class IncidentHost
 
             var bus = _bus;
             var engine = _engine;
-            var writeQueue = _writeQueue;
             var token = _cts.Token;
-
-            _writer = Task.Run(
-                () => WriteLoopAsync(writeQueue.Reader, token),
-                token);
 
             _consumer = Task.Run(async () =>
             {
@@ -142,10 +132,9 @@ internal static class IncidentHost
     internal static void Stop()
     {
         TelemetryBus? bus;
-        Channel<Incident>? writeQueue;
         CancellationTokenSource? cts;
         Task? consumer;
-        Task? writer;
+        IncidentPersistenceQueue? persistence;
 
         lock (Gate)
         {
@@ -166,30 +155,42 @@ internal static class IncidentHost
             _pruneTimer = null;
 
             bus = _bus;
-            writeQueue = _writeQueue;
             cts = _cts;
             consumer = _consumer;
-            writer = _writer;
+            persistence = _persistence;
 
             _bus = null;
-            _writeQueue = null;
             _engine = null;
             _cts = null;
             _consumer = null;
-            _writer = null;
         }
 
         bus?.Complete();
-        writeQueue?.Writer.TryComplete();
 
         try
         {
             consumer?.Wait(TimeSpan.FromSeconds(2));
-            writer?.Wait(TimeSpan.FromSeconds(2));
         }
         catch (Exception)
         {
             // 停止时不阻塞服务退出。
+        }
+
+        try
+        {
+            persistence?.Stop(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Warning("WAG-INC-014", "Failed to flush the incident persistence queue.", ex);
+        }
+
+        lock (Gate)
+        {
+            if (ReferenceEquals(_persistence, persistence))
+            {
+                _persistence = null;
+            }
         }
 
         cts?.Cancel();
@@ -226,30 +227,83 @@ internal static class IncidentHost
     internal static bool ApplyVerdict(long incidentId, VerdictKind verdict, string? reason)
     {
         var engine = _engine;
+        var bus = _bus;
 
         if (engine is null)
         {
             return false;
         }
 
-        if (engine.ApplyVerdict(incidentId, verdict, reason))
+        if (engine.Find(incidentId) is null)
         {
-            var incident = engine.Find(incidentId);
-
-            if (incident is not null)
-            {
-                // 立即落库，避免服务重启后丢失用户裁决。
-                PersistIncident(incident);
-            }
-
-            return true;
+            // 服务重启后 Active 里没有旧链，但数据库里仍然有。
+            return ApplyStoredVerdict(engine, incidentId, verdict, reason);
         }
 
-        // 服务重启后 Active 里没有旧链，但数据库里仍然有。
-        return ApplyStoredVerdict(incidentId, verdict, reason);
+        var applied = false;
+
+        if (bus is not null)
+        {
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var queued = bus.TryPublish(new VerdictEvent
+            {
+                Seq = bus.NextSequence(),
+                ObservedUtc = DateTime.UtcNow,
+                Source = "ipc",
+                IncidentId = incidentId,
+                Verdict = verdict,
+                Reason = reason,
+                Completion = completion,
+            });
+
+            if (queued)
+            {
+                try
+                {
+                    applied = completion.Task.Wait(TimeSpan.FromSeconds(3))
+                              && completion.Task.Result;
+                }
+                catch (Exception)
+                {
+                    applied = false;
+                }
+            }
+        }
+
+        if (!applied)
+        {
+            // 总线未启动/已满/等待超时：引擎内部有锁，协议线程可直接完成裁决。
+            applied = engine.ApplyVerdict(incidentId, verdict, reason);
+        }
+
+        if (!applied)
+        {
+            return false;
+        }
+
+        var incident = engine.Find(incidentId);
+        if (incident is not null)
+        {
+            // 立即落库，避免服务重启后丢失用户裁决；WriteNow 会压过旧队列快照。
+            var persistence = _persistence;
+            if (persistence is not null)
+            {
+                persistence.WriteNow(incident);
+            }
+            else
+            {
+                WriteIncident(incident);
+            }
+        }
+
+        return true;
     }
 
-    private static bool ApplyStoredVerdict(long incidentId, VerdictKind verdict, string? reason)
+    private static bool ApplyStoredVerdict(
+        IncidentEngine engine,
+        long incidentId,
+        VerdictKind verdict,
+        string? reason)
     {
         var incident = FindIncident(incidentId);
 
@@ -271,7 +325,7 @@ internal static class IncidentHost
             && node.ProcessStartUtc == incident.Root.StartUtc);
         var node = new EvidenceNode
         {
-            Id = Interlocked.Increment(ref _verdictNodeId),
+            Id = engine.NextNodeId(),
             Kind = EvidenceKind.Verdict,
             ObservedUtc = now,
             Source = "user",
@@ -296,7 +350,16 @@ internal static class IncidentHost
                 500);
         }
 
-        PersistIncident(incident);
+        var persistence = _persistence;
+        if (persistence is not null)
+        {
+            persistence.WriteNow(incident);
+        }
+        else
+        {
+            WriteIncident(incident);
+        }
+
         return true;
     }
 
@@ -793,34 +856,36 @@ internal static class IncidentHost
 
     private static void PersistIncident(Incident incident)
     {
-        var queue = _writeQueue;
+        var queue = _persistence;
 
-        if (queue is not null && queue.Writer.TryWrite(incident))
+        if (queue is not null)
         {
+            // 引擎线程只复制 + 入队，绝不直接写 SQLite。
+            queue.Enqueue(incident);
             return;
         }
 
-        WriteIncident(incident);
+        if (_started)
+        {
+            ServiceLog.Warning("WAG-INC-015", $"Incident persistence queue unavailable; dropping update for {incident.Id}.");
+        }
     }
 
-    private static async Task WriteLoopAsync(
-        ChannelReader<Incident> reader,
-        CancellationToken cancellationToken)
+    private static (long IncidentId, long NodeId) LoadIncidentIdFloor()
     {
         try
         {
-            await foreach (var incident in reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-            {
-                WriteIncident(incident);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // 服务停止。
+            return HistoryDatabase.Shared.GetIncidentIdFloor();
         }
         catch (Exception ex)
         {
-            ServiceLog.Warning("WAG-INC-012", "Incident writer stopped unexpectedly.", ex);
+            // 查询失败时用时间纪元作为下界，仍能保证新 ID 不会与旧数据冲突。
+            ServiceLog.Warning(
+                "WAG-INC-016",
+                "Failed to read incident ID floor from SQLite; using a time-based floor.",
+                ex);
+            var fallback = DateTime.UtcNow.Ticks;
+            return (fallback, fallback);
         }
     }
 
